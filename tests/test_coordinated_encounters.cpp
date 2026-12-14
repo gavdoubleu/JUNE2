@@ -3362,6 +3362,52 @@ TEST_CASE("freq_group — naming an undeclared group is a config error") {
   }
 }
 
+TEST_CASE("Encounter type ids — one def owns each, enabled or not") {
+  auto tw = buildEncounterWorld(
+      4, 1, "pub", "friendships", "social", false, "", {"leisure"},
+      InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
+  auto& ce = tw.config.coordinated_encounters;
+
+  SUBCASE("two defs with one name share a type id: refused, naming it") {
+    ce.encounters.push_back(ce.encounters[0]);
+    try {
+      tw.config.resolve(tw.world);
+      FAIL("resolve accepted two defs sharing a type id");
+    } catch (const std::runtime_error& error) {
+      const std::string message = error.what();
+      CHECK(message.find("'social'") != std::string::npos);
+      CHECK(message.find("names must be unique") != std::string::npos);
+    }
+  }
+  SUBCASE("a disabled def still owns its type id") {
+    CoordinatedEncounterDef off = ce.encounters[0];
+    off.name = "social_off";
+    off.enabled = false;
+    off.trigger_slots = {"leisure", "residence"};
+    ce.encounters.push_back(off);
+    tw.config.resolve(tw.world);
+    const auto& resolved = ce.encounters[1];
+    const CoordinatedEncounterDef* owner =
+        ce.defFor(resolved.cached_encounter_type_id);
+    REQUIRE(owner != nullptr);
+    CHECK(owner->name == "social_off");
+    CHECK(resolved.cached_trigger_activity_indices ==
+          std::vector<int16_t>{
+              static_cast<int16_t>(tw.world.getActivityIndex("leisure")),
+              static_cast<int16_t>(tw.world.getActivityIndex("residence"))});
+  }
+  SUBCASE("resolving again gives the same table") {
+    const uint8_t type_id = ce.encounters[0].cached_encounter_type_id;
+    tw.config.resolve(tw.world);
+    REQUIRE(ce.defFor(type_id) != nullptr);
+    CHECK(ce.defFor(type_id)->name == "social");
+    CHECK(ce.encounters[0].cached_trigger_activity_indices.size() == 1);
+  }
+  SUBCASE("an id no def has gives nothing") {
+    CHECK(ce.defFor(200) == nullptr);
+  }
+}
+
 TEST_CASE("freq_group — a match past row 65535 still sets the rate") {
   // Groups keyed on a fine geography have many rows; the remembered row
   // number must not wrap or cap.
