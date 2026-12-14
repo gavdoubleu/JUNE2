@@ -89,6 +89,37 @@ void GeographyPartitioner::mapGeoUnitNamesToIds() {
   }
 }
 
+void GeographyPartitioner::throwOnUnitsMissingFromCentroids() const {
+  std::unordered_set<GeoUnitId> listed;
+  for (const auto& [name, data] : geo_data_)
+    if (data.id != -1) listed.insert(data.id);
+
+  const std::string& level = config_.parallel.partition_level;
+  std::vector<std::string> missing;
+  for (const auto& gu : world_.geo_units) {
+    if (gu.level_id >= world_.geo_level_names.size()) continue;
+    if (world_.geo_level_names[gu.level_id] != level) continue;
+    if (!listed.count(gu.id)) missing.push_back(gu.name);
+  }
+  if (missing.empty()) return;
+
+  std::sort(missing.begin(), missing.end());
+  constexpr size_t kMaxNamed = 20;
+  std::string names;
+  for (size_t i = 0; i < missing.size() && i < kMaxNamed; ++i)
+    names += (i ? ", " : "") + ("'" + missing[i] + "'");
+  if (missing.size() > kMaxNamed)
+    names += " and " + std::to_string(missing.size() - kMaxNamed) + " more";
+
+  throw std::runtime_error(
+      "GeographyPartitioner: " + std::to_string(missing.size()) + " " + level +
+      " unit(s) of the world are not in the centroids file '" +
+      config_.parallel.centroids_file +
+      "', so no rank would own them or anyone in them: " + names +
+      ". Add them to the centroids and adjacency files (names must match the "
+      "world's exactly).");
+}
+
 void GeographyPartitioner::partition(
     int num_ranks, int rank, std::unordered_set<GeoUnitId>& owned_units) {
 #ifndef USE_METIS
@@ -103,6 +134,12 @@ void GeographyPartitioner::partition(
       idx_to_name.push_back(name);
     }
   }
+
+  // Only units named in the centroids file become graph vertices, and a rank
+  // owns a world unit only through its partition-level ancestor. A
+  // partition-level unit missing from the file would be owned by no rank, so
+  // it and everything under it would vanish from the simulation.
+  throwOnUnitsMissingFromCentroids();
 
   idx_t nvtxs = idx_to_name.size();
   if (nvtxs == 0) {

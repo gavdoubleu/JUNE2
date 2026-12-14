@@ -153,6 +153,66 @@ TEST_CASE_FIXTURE(AdvancedMPIFixture,
   cleanupMockFiles();
 }
 
+TEST_CASE_FIXTURE(AdvancedMPIFixture,
+                  "GeographyPartitioner: a world unit at the partition level "
+                  "missing from the centroids file is an error") {
+  setupMockGeographyFiles();
+  world.geo_level_names = {"SGU", "MGU"};
+  for (GeoUnitId id = 0; id < 3; ++id) {
+    GeographicalUnit mgu;
+    mgu.id = id;
+    mgu.name = "MGU" + std::to_string(id + 1);
+    mgu.level_id = 1;
+    mgu.parent_id = -1;
+    world.geo_units.push_back(std::move(mgu));
+  }
+  world.buildIndices();
+
+  GeographyPartitioner partitioner(world, config);
+  partitioner.loadGeographyMetadata();
+  std::unordered_set<GeoUnitId> owned_units;
+  std::string message;
+  try {
+    partitioner.partition(num_ranks, rank, owned_units);
+  } catch (const std::runtime_error& e) {
+    message = e.what();
+  }
+  CHECK(message.find("MGU3") != std::string::npos);
+  CHECK(message.find("MGU1") == std::string::npos);
+
+  cleanupMockFiles();
+}
+
+TEST_CASE_FIXTURE(AdvancedMPIFixture,
+                  "GeographyPartitioner: every world unit at the partition "
+                  "level is owned by exactly one rank") {
+  setupMockGeographyFiles();
+  world.geo_level_names = {"SGU", "MGU"};
+  for (GeoUnitId id = 0; id < 2; ++id) {
+    GeographicalUnit mgu;
+    mgu.id = id;
+    mgu.name = "MGU" + std::to_string(id + 1);
+    mgu.level_id = 1;
+    mgu.parent_id = -1;
+    world.geo_units.push_back(std::move(mgu));
+  }
+  world.buildIndices();
+
+  GeographyPartitioner partitioner(world, config);
+  partitioner.loadGeographyMetadata();
+  std::unordered_set<GeoUnitId> owned_units;
+  partitioner.partition(num_ranks, rank, owned_units);
+
+  for (GeoUnitId id = 0; id < 2; ++id) {
+    const int local = owned_units.count(id) ? 1 : 0;
+    int owners = 0;
+    MPI_Allreduce(&local, &owners, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+    CHECK(owners == 1);
+  }
+
+  cleanupMockFiles();
+}
+
 TEST_CASE_FIXTURE(
     AdvancedMPIFixture,
     "DomainManager: Virtual Venue ownership (Coordinated Encounters)") {

@@ -56,6 +56,9 @@ class GeographyPartitioner {
   void loadCentroids(const std::string& filename);
   void loadAdjacency(const std::string& filename);
   void mapGeoUnitNamesToIds();
+  // Throw, naming them, if any world unit at the partition level is not in
+  // the centroids file: no rank would own it.
+  void throwOnUnitsMissingFromCentroids() const;
 
   WorldState& world_;
   const Config& config_;
