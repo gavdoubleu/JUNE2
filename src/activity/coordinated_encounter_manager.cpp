@@ -10,6 +10,7 @@
 #include <unordered_set>
 
 #include "loaders/config_loader.h"
+#include "simulation/encounters/visit_hop.h"
 #include "utils/filtering.h"
 
 #ifdef USE_MPI
@@ -280,10 +281,8 @@ bool CoordinatedEncounterManager::isFrequencyGroupBudgetAvailable(
 }
 
 int CoordinatedEncounterManager::visitSlotsLeft(const Person& person) const {
-  if (!visit_hops_.onVisit(person)) return 0;
-  const auto& trip = config_.schedule.schedule_types[static_cast<size_t>(
-      person.schedule_hop.hopped_schedule_id)];
-  return static_cast<int>(trip.flat_slots.size()) -
+  if (!encounters::onVisit(config_.coordinated_encounters, person)) return 0;
+  return config_.schedule.tripLength(person.schedule_hop.hopped_schedule_id) -
          person.schedule_hop.temp_slot_progress;
 }
 
@@ -758,8 +757,6 @@ void CoordinatedEncounterManager::resetDaily() {
   // Same sizes every day, so these refill in place.
   stats_.reset(groups_.size());
   committed_slots_.assign(world_.people.size(), 0);
-  visit_hops_ =
-      encounters::buildVisitHops(config_.coordinated_encounters.encounters);
 }
 
 }  // namespace june

@@ -1642,11 +1642,9 @@ static std::set<PersonId> simulateEncounterInjection(
   std::set<PersonId> injected;
 
   // Pass 1: the real production eligibility computation.
-  auto lookups = june::encounters::buildEncounterLookups(
-      world, config.coordinated_encounters.encounters);
   auto slot_encounters = june::encounters::computeLocalEligibility(
-      encounters, time_slot, current_time, lookups, world, locations,
-      policy_manager);
+      encounters, time_slot, current_time, config.coordinated_encounters,
+      world, locations, policy_manager);
 
   // Pass 2: inject the encounters that met their threshold.
   for (const auto& eligibility : slot_encounters) {
@@ -2641,10 +2639,9 @@ TEST_CASE("7m. Eligibility latches no compliance decision") {
   enc.participants = {0, 1};
 
   auto locations = initLocations(tw.world);
-  auto lookups = june::encounters::buildEncounterLookups(
-      tw.world, tw.config.coordinated_encounters.encounters);
   auto slot_encounters = june::encounters::computeLocalEligibility(
-      {enc}, 0, 5.0, lookups, tw.world, locations, &pm);
+      {enc}, 0, 5.0, tw.config.coordinated_encounters, tw.world, locations,
+      &pm);
 
   REQUIRE(slot_encounters.size() == 1);
   std::set<size_t> eligible(slot_encounters[0].eligible_indices.begin(),
@@ -3743,14 +3740,30 @@ TEST_CASE("9b. The other negative venue ids are not virtual venues") {
   CHECK(isVirtualVenue(kVirtualVenueIdBase + 1) == false);
 }
 
-TEST_CASE("9c. Eligibility reads the instance, not the lookup tables") {
+namespace {
+// A config whose one def owns encounter_type_id, set by hand rather than by
+// resolve, with a single trigger activity and min_attendees 2.
+CoordinatedEncounterConfig configOwningTypeId(uint8_t encounter_type_id,
+                                              int16_t trigger_activity_idx) {
+  CoordinatedEncounterConfig encounter_config;
+  CoordinatedEncounterDef def;
+  def.name = "hand_built";
+  def.min_attendees = 2;
+  def.cached_encounter_type_id = encounter_type_id;
+  def.cached_trigger_activity_indices = {trigger_activity_idx};
+  encounter_config.encounters = {def};
+  encounter_config.def_index_by_type_id[encounter_type_id] = 0;
+  return encounter_config;
+}
+}  // namespace
+
+TEST_CASE("9c. Eligibility reads the instance, not the def") {
   /**
    * SCENARIO:
-   *   A Virtual Encounter whose encounter_type_id is absent from every
-   *   EncounterLookups map — the shape a def name missing from the world's
-   *   encounter-type registry used to produce. Trigger activities are
-   *   supplied by hand so the policy is evaluated; nothing in the
-   *   lookups says the encounter is virtual.
+   *   A Virtual Encounter whose encounter_type_id is owned by a hand-built
+   *   def the world's encounter-type registry has never heard of. Its
+   *   trigger activities are set so the policy is evaluated; nothing in the
+   *   def says the encounter is virtual.
    *
    *   The Slot Venue Type must still be absent, so the venue gate on "pub"
    *   cannot reach the participants and the encounter proceeds.
@@ -3782,14 +3795,13 @@ TEST_CASE("9c. Eligibility reads the instance, not the lookup tables") {
   enc.encounter_type_id = unregistered_encounter_type;
   enc.participants = {0, 1};
 
-  june::encounters::EncounterLookups lookups;
-  lookups.trigger_activities[unregistered_encounter_type] = {
-      static_cast<int16_t>(tw.world.getActivityIndex("leisure"))};
-  lookups.min_attendees[unregistered_encounter_type] = 2;
+  const auto encounter_config = configOwningTypeId(
+      unregistered_encounter_type,
+      static_cast<int16_t>(tw.world.getActivityIndex("leisure")));
 
   auto locations = initLocations(tw.world);
   auto slot_encounters = june::encounters::computeLocalEligibility(
-      {enc}, 0, 5.0, lookups, tw.world, locations, &pm);
+      {enc}, 0, 5.0, encounter_config, tw.world, locations, &pm);
 
   REQUIRE(slot_encounters.size() == 1);
   CHECK(slot_encounters[0].local_eligible == 2);
@@ -3822,15 +3834,14 @@ TEST_CASE("9d. A virtual encounter carrying an unresolvable type never gates") {
   enc.encounter_type_id = 9;
   enc.participants = {0, 1};
 
-  june::encounters::EncounterLookups lookups;
-  lookups.trigger_activities[9] = {
-      static_cast<int16_t>(tw.world.getActivityIndex("leisure"))};
-  lookups.min_attendees[9] = 2;
+  const auto encounter_config = configOwningTypeId(
+      9, static_cast<int16_t>(tw.world.getActivityIndex("leisure")));
 
   auto locations = initLocations(tw.world);
   std::vector<june::encounters::EncounterEligibility> slot_encounters;
-  REQUIRE_NOTHROW(slot_encounters = june::encounters::computeLocalEligibility(
-                      {enc}, 0, 5.0, lookups, tw.world, locations, &pm));
+  REQUIRE_NOTHROW(
+      slot_encounters = june::encounters::computeLocalEligibility(
+          {enc}, 0, 5.0, encounter_config, tw.world, locations, &pm));
   REQUIRE(slot_encounters.size() == 1);
   CHECK(slot_encounters[0].local_eligible == 2);
 }
@@ -4215,7 +4226,9 @@ EncounterTestWorld buildVisitWorld() {
   trip.is_temporary = true;
   trip.flat_slots.resize(2);
   tw.config.schedule.schedule_types = {trip};
+  // Set by hand after resolve, so the visit schedule is marked here too.
   tw.config.coordinated_encounters.encounters[0].cached_hop_schedule_idx = 0;
+  tw.config.coordinated_encounters.is_visit_schedule = {true};
   return tw;
 }
 

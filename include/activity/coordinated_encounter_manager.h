@@ -11,7 +11,6 @@
 #include "core/config.h"
 #include "core/world_state.h"
 #include "encounter_daily_stats.h"
-#include "simulation/encounters/visit_hop.h"
 #include "utils/deterministic_rng.h"
 
 namespace june {
@@ -132,8 +131,6 @@ class CoordinatedEncounterManager {
   // Today's counts for the daily summary; its group counts are indexed like
   // groups_.
   EncounterDailyStats stats_;
-  // Which schedules are visits. Rebuilt with the rest of the daily state.
-  encounters::VisitHops visit_hops_;
 
   // --- scratch, reused across people to avoid per-attempt allocation ---
   std::vector<GroupToday> group_today_;  // per group, for the current host
