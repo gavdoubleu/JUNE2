@@ -555,9 +555,9 @@ TEST_CASE(
   /**
    * SCENARIO: A physical proposal carries the venue type every downstream
    * participant reads, so manufacturing one whose type is unresolvable must
-   * throw. Without the check, allowed_venue_mask only holds types below 32,
-   * so a 255 proposal is later rejected as a no-matching-def warning that is
-   * indistinguishable from a configuration that disallows this type.
+   * throw. Without the check, a 255 proposal is later rejected as a
+   * no-matching-def warning that is indistinguishable from a configuration
+   * that disallows this type.
    *
    * The reachable way to build one: a registry with the venue type at index
    * 255, aliasing kUnknownVenueTypeId.
@@ -984,7 +984,7 @@ TEST_CASE(
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
   const auto& defs = tw.config.coordinated_encounters.encounters;
-  REQUIRE(defs[0].allowed_venue_mask == defs[1].allowed_venue_mask);
+  REQUIRE(defs[0].allowed_venues == defs[1].allowed_venues);
   REQUIRE(defs[0].cached_encounter_type_id != defs[1].cached_encounter_type_id);
 
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
@@ -3293,6 +3293,43 @@ TEST_CASE(
       unknown};
 
   CHECK_THROWS_AS(tw.config.resolve(tw.world), std::runtime_error);
+}
+
+TEST_CASE(
+    "freq_group — a row filter that changes with the day is a config error") {
+  // A person's matching row is worked out once and kept, so a filter on
+  // days_since_recovery would stay as it was on the first day.
+  auto tw = buildEncounterWorld(
+      2, 0, "pub", "friendships", "romantic_encounters", true,
+      "romantic_encounter", {"leisure"},
+      InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
+  installFrequencyGroup(tw, "G", 1.0);
+
+  SelectionCriterion recovered;
+  recovered.property_path = "days_since_recovery";
+  recovered.operator_type = "<";
+  recovered.value = 30;
+  tw.config.coordinated_encounters.frequency_groups["G"].rows[0].criteria = {
+      recovered};
+
+  CHECK_THROWS_AS(tw.config.resolve(tw.world), std::runtime_error);
+}
+
+TEST_CASE("freq_group — naming an undeclared group is a config error") {
+  // Undeclared, the group would roll no budget and the encounter would never
+  // propose, with nothing reported.
+  auto tw = buildEncounterWorld(
+      4, 1, "pub", "friendships", "social", false, "", {"leisure"},
+      InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
+  tw.config.coordinated_encounters.encounters[0].frequency_group = "missing";
+
+  SUBCASE("resolve refuses it") {
+    CHECK_THROWS_AS(tw.config.resolve(tw.world), std::runtime_error);
+  }
+  SUBCASE("so does the manager, for a def changed after resolve") {
+    CHECK_THROWS_AS(CoordinatedEncounterManager(tw.world, tw.config, 0),
+                    std::runtime_error);
+  }
 }
 
 TEST_CASE(

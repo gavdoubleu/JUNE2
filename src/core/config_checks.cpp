@@ -20,8 +20,7 @@ void checkConfigConsistency(const Config& config, const WorldState& world) {
         std::to_string(kActivityMaskWidth) +
         ". Reduce the number of activity types or widen the mask type.");
   }
-  // Venue-type masks also top out at 128 bits (ActivityMask, reused for
-  // allowed_venue_mask). Features with a narrower mask (e.g. the 64-bit
+  // Venue-type masks also top out at 128 bits (ActivityMask). Features with a narrower mask (e.g. the 64-bit
   // enabled_venue_type_mask for partial presence) are checked separately
   // where that mask is resolved.
   constexpr size_t kVenueTypeMaskWidth = 128;
