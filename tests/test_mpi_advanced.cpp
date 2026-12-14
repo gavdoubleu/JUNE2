@@ -428,8 +428,7 @@ TEST_CASE_FIXTURE(
     enc.venue_type_id = 0;
     enc.slot = 1;
     enc.encounter_type_id = 0;
-    enc.participants.insert(0);   // local to rank 0
-    enc.participants.insert(10);  // remote, on rank 1
+    enc.participants = {0, 10};  // 0 local to rank 0, 10 remote on rank 1
     local_finalized.push_back(enc);
   }
 
@@ -442,8 +441,7 @@ TEST_CASE_FIXTURE(
     CHECK(local_finalized.empty());
     REQUIRE(received.size() == 1);
     CHECK(received[0].encounter_id == 300);
-    CHECK(received[0].participants.count(0) == 1);
-    CHECK(received[0].participants.count(10) == 1);
+    CHECK(received[0].participants == std::vector<PersonId>{0, 10});
     CHECK(received[0].host_id == 0);
   }
 
