@@ -151,28 +151,13 @@ void CoordinatedEncounterManager::compilePlan() {
   }
   group_today_.assign(groups_.size(), GroupToday::Unrolled);
 
-  // The first enabled def with a type id judges that type's proposals.
-  for (const auto& def : ce.encounters) {
-    if (def.enabled && def_by_type_id_[def.cached_encounter_type_id] == nullptr)
-      def_by_type_id_[def.cached_encounter_type_id] = &def;
-  }
-
   // Defs are already sorted by priority (done in config_loader).
   uint64_t rng_stream = 0;
   for (const auto& def : ce.encounters) {
     if (!def.enabled) continue;
-    int group = -1;
-    if (def.frequency_group.has_value()) {
-      group = groupIndex(*def.frequency_group);
-      if (group < 0)
-        throw std::runtime_error(
-            "coordinated encounter '" + def.name + "' names frequency_group '" +
-            *def.frequency_group +
-            "', which is not declared in frequency_groups");
-    }
-    // Unresolved (negative) network_idx means the encounter is effectively
-    // disabled: it proposes nothing and takes no stream number.
-    if (def.cached_network_idx < 0) continue;
+    // resolve has checked the group is declared and the network exists.
+    const int group =
+        def.frequency_group.has_value() ? groupIndex(*def.frequency_group) : -1;
 
     CompiledEncounter enc;
     enc.def = &def;
@@ -278,6 +263,13 @@ bool CoordinatedEncounterManager::isFrequencyGroupBudgetAvailable(
     stats_.countGroupRoll(group, daily_p, hit);
   }
   return today == GroupToday::Available;
+}
+
+const CoordinatedEncounterDef* CoordinatedEncounterManager::enabledDefFor(
+    uint8_t encounter_type_id) const {
+  const CoordinatedEncounterDef* def =
+      config_.coordinated_encounters.defFor(encounter_type_id);
+  return def != nullptr && def->enabled ? def : nullptr;
 }
 
 int CoordinatedEncounterManager::visitSlotsLeft(const Person& person) const {
@@ -588,7 +580,7 @@ void CoordinatedEncounterManager::processProposals(
       buildSortedProposals(in_proposals);
   ProposalSet proposal_set = buildProposalKeySet(
       sorted_proposals, host_proposals, [this](uint8_t type_id) {
-        const CoordinatedEncounterDef* def = def_by_type_id_[type_id];
+        const CoordinatedEncounterDef* def = enabledDefFor(type_id);
         return def != nullptr && def->is_virtual;
       });
 
@@ -627,7 +619,7 @@ EncounterReply CoordinatedEncounterManager::replyForOneProposal(
   // may share a venue type, so the venue type cannot identify one. Needed
   // for the mutual-proposal bypass decision below.
   const CoordinatedEncounterDef* matched_def =
-      def_by_type_id_[prop.encounter_type_id];
+      enabledDefFor(prop.encounter_type_id);
   if (!matched_def) {
     reply.status = ReplyStatus::REJECTED_NO_MATCHING_DEF;
     std::cerr << "[Rank " << mpi_rank_ << "] WARNING: Encounter "
@@ -645,12 +637,10 @@ EncounterReply CoordinatedEncounterManager::replyForOneProposal(
   // applies: mutual proposals on 1:1 virtual encounters bypass commitment to
   // avoid the deadlock where both partners commit the slot as hosts and then
   // reject each other as invitees.
-  int slots_taken = 1;
-  if (matched_def->cached_hop_schedule_idx >= 0) {
-    slots_taken = static_cast<int>(
-        config_.schedule.schedule_types[matched_def->cached_hop_schedule_idx]
-            .flat_slots.size());
-  }
+  const int slots_taken =
+      matched_def->cached_hop_schedule_idx >= 0
+          ? config_.schedule.tripLength(matched_def->cached_hop_schedule_idx)
+          : 1;
   const SlotMask taken = slotRange(prop.slot, slots_taken);
   const bool committed = (committed_slots_[invitee_idx] & taken) != 0;
   if (prop.slot < visitSlotsLeft(invitee) ||

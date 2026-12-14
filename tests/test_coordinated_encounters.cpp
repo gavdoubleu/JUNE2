@@ -3349,10 +3349,6 @@ TEST_CASE("freq_group — naming an undeclared group is a config error") {
   SUBCASE("resolve refuses it") {
     CHECK_THROWS_AS(tw.config.resolve(tw.world), std::runtime_error);
   }
-  SUBCASE("so does the manager, for a def changed after resolve") {
-    CHECK_THROWS_AS(CoordinatedEncounterManager(tw.world, tw.config, 0),
-                    std::runtime_error);
-  }
   SUBCASE("but not with coordinated encounters switched off") {
     tw.config.coordinated_encounters.enabled = false;
     CHECK_NOTHROW(CoordinatedEncounterManager(tw.world, tw.config, 0));
