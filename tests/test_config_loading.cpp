@@ -1526,15 +1526,14 @@ constexpr const char* kBudgetOnlyGroup =
 TEST_CASE("rate_source: participation and budget-only frequency groups load") {
   ScopedTestFiles files("june_ce_rate_source");
   // Load, then run the checks that need no world: switched off, resolve does
-  // only those.
+  // only those (and sets each def's rate source).
   auto load = [&](const std::string& yaml) {
     auto config = ConfigLoader::loadCoordinatedEncounters(
         files.write("ce.yaml", yaml).string());
-    auto checked = config;
-    checked.enabled = false;
+    config.enabled = false;
     WorldState world;
     ContactMatrixConfig matrices;
-    checked.resolve(world, matrices, ScheduleConfig{});
+    config.resolve(world, matrices, ScheduleConfig{});
     return config;
   };
 
@@ -1542,6 +1541,25 @@ TEST_CASE("rate_source: participation and budget-only frequency groups load") {
     auto config =
         load(encountersYaml("", "      rate_source: participation\n"));
     CHECK(config.encounters[0].rate_from_participation);
+    CHECK(config.encounters[0].cached_rate_source ==
+          ProposalRateSource::Participation);
+  }
+
+  SUBCASE("proposal_probability alone") {
+    auto config = load(encountersYaml("", "      proposal_probability: 0.1\n"));
+    CHECK(config.encounters[0].cached_rate_source ==
+          ProposalRateSource::Probability);
+  }
+
+  SUBCASE("csv group alone") {
+    const auto csv = files.write("rates.csv", "events_per_month\n3\n");
+    const std::string group =
+        "  frequency_groups:\n"
+        "    rated: {csv: \"" +
+        csv.string() + "\"}\n";
+    auto config = load(encountersYaml(group, "      frequency_group: rated\n"));
+    CHECK(config.encounters[0].cached_rate_source ==
+          ProposalRateSource::FrequencyGroup);
   }
 
   SUBCASE("participation in a budget-only group") {
@@ -1550,12 +1568,16 @@ TEST_CASE("rate_source: participation and budget-only frequency groups load") {
                                       "      frequency_group: shared\n"));
     CHECK(config.frequency_groups.at("shared").budget_only);
     CHECK(config.encounters[0].frequency_group == "shared");
+    CHECK(config.encounters[0].cached_rate_source ==
+          ProposalRateSource::Participation);
   }
 
   SUBCASE("proposal_probability in a budget-only group") {
-    CHECK_NOTHROW(load(encountersYaml(kBudgetOnlyGroup,
+    auto config = load(encountersYaml(kBudgetOnlyGroup,
                                       "      proposal_probability: 0.1\n"
-                                      "      frequency_group: shared\n")));
+                                      "      frequency_group: shared\n"));
+    CHECK(config.encounters[0].cached_rate_source ==
+          ProposalRateSource::Probability);
   }
 
   SUBCASE("unknown rate_source value") {

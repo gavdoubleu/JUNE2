@@ -56,8 +56,9 @@ void checkDistribution(const InviteDistribution& dist,
 
 // Exactly one rate source: proposal_probability, a rate-bearing (csv)
 // frequency_group, or rate_source: participation. A budget-only group is not a
-// rate source: it only adds the shared daily budget.
-void checkRateSource(
+// rate source: it only adds the shared daily budget. Throws unless there is
+// exactly one.
+ProposalRateSource rateSourceOf(
     const CoordinatedEncounterDef& enc,
     const std::unordered_map<std::string, FrequencyGroup>& frequency_groups) {
   const std::string where = "Coordinated encounter '" + enc.name + "' ";
@@ -102,17 +103,20 @@ void checkRateSource(
         "missing rate source: specify one of 'proposal_probability', a "
         "csv 'frequency_group' or 'rate_source: participation' (a "
         "budget-only frequency_group is not a rate source).");
+  if (enc.rate_from_participation) return ProposalRateSource::Participation;
+  if (group_has_rate) return ProposalRateSource::FrequencyGroup;
+  return ProposalRateSource::Probability;
 }
 
 // Checks that need nothing but the defs, so they hold whether or not the
-// feature is switched on.
-void checkDefs(const CoordinatedEncounterConfig& config) {
+// feature is switched on; each def's rate source is set here too.
+void checkDefs(CoordinatedEncounterConfig& config) {
   // The name keys the encounter type id an invitee uses to find the def a
   // proposal came from, so two defs sharing a name would be indistinguishable.
   std::unordered_set<std::string> seen_names;
-  for (const auto& enc : config.encounters) {
+  for (auto& enc : config.encounters) {
     checkDistribution(enc.invite_distribution, enc.name);
-    checkRateSource(enc, config.frequency_groups);
+    enc.cached_rate_source = rateSourceOf(enc, config.frequency_groups);
     checkDistribution(enc.daily_max_distribution, enc.name);
     if (!seen_names.insert(enc.name).second)
       throw std::runtime_error("duplicate coordinated encounter name '" +
@@ -128,7 +132,9 @@ void checkDefs(const CoordinatedEncounterConfig& config) {
 // that are switched off.
 void checkParticipationRows(const CoordinatedEncounterDef& enc,
                             const ScheduleConfig& schedule) {
-  if (!enc.enabled || !enc.rate_from_participation) return;
+  if (!enc.enabled ||
+      enc.cached_rate_source != ProposalRateSource::Participation)
+    return;
   const std::string& trigger = enc.trigger_slots.front();
   auto lists = [&](const std::vector<std::string>& names) {
     return std::find(names.begin(), names.end(), trigger) != names.end();
@@ -289,7 +295,7 @@ void CoordinatedEncounterConfig::resolve(WorldState& world,
     if (!enc.trigger_slots.empty())
       enc.cached_trigger_activity_idx =
           static_cast<int16_t>(world.getActivityIndex(enc.trigger_slots[0]));
-    if (enc.rate_from_participation)
+    if (enc.cached_rate_source == ProposalRateSource::Participation)
       enc.cached_participation_rng_key = hash_name("participation:" + enc.name);
 
     checkHopSchedule(enc, schedule);

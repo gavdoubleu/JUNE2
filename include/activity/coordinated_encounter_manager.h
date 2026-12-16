@@ -93,9 +93,6 @@ class CoordinatedEncounterManager {
     // defs, as the type-major loop numbered them.
     uint64_t rng_stream = 0;
     int group = -1;  // index into groups_, or -1
-    // The rate is the scalar proposal_probability, rolled per valid slot:
-    // no participation source and no rate-bearing group.
-    bool rolls_per_slot = false;
     // allowed_venues as venue type indices, in config order (a name the
     // world lacks is left out). The order feeds the venue draw.
     std::vector<int> venue_type_ids;

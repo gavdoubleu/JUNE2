@@ -163,8 +163,6 @@ void CoordinatedEncounterManager::compilePlan() {
     enc.def = &def;
     enc.rng_stream = rng_stream++;
     enc.group = group;
-    enc.rolls_per_slot = !def.rate_from_participation &&
-                         (group < 0 || groups_[group].budget_only);
     if (!def.is_virtual) {
       for (const auto& venue_type_name : def.allowed_venues) {
         auto vt_it = std::find(world_.venue_type_names.begin(),
@@ -199,10 +197,10 @@ bool CoordinatedEncounterManager::tryEmitForOneSlot(
   // Rate gate: only a proposal_probability encounter rolls per slot. A
   // rate-bearing group's hit and the participation roll were resolved once
   // per day before the slot loop.
-  if (enc.rolls_per_slot) {
-    if (uniform01(gen) > enc_def.proposal_probability.value_or(0.0))
-      return false;
-  }
+  // resolve guarantees a Probability def has proposal_probability.
+  if (enc_def.cached_rate_source == ProposalRateSource::Probability &&
+      uniform01(gen) > *enc_def.proposal_probability)
+    return false;
 
   const std::optional<VenueChoice> venue = selectVenue(person, enc, gen);
   if (!venue) return false;
@@ -295,13 +293,16 @@ void CoordinatedEncounterManager::logEncounterConfig(
                         : -1;
   const bool budget_only = group >= 0 && groups_[group].budget_only;
   std::cout << "[CoordEnc] '" << enc_def.name << "' rate=";
-  if (enc_def.rate_from_participation) {
-    std::cout << "participation('" << enc_def.trigger_slots.front() << "')";
-  } else if (enc_def.frequency_group.has_value() && !budget_only) {
-    std::cout << "frequency_group('" << *enc_def.frequency_group << "')";
-  } else {
-    std::cout << "proposal_probability="
-              << enc_def.proposal_probability.value_or(0.0);
+  switch (enc_def.cached_rate_source) {
+    case ProposalRateSource::Participation:
+      std::cout << "participation('" << enc_def.trigger_slots.front() << "')";
+      break;
+    case ProposalRateSource::FrequencyGroup:
+      std::cout << "frequency_group('" << *enc_def.frequency_group << "')";
+      break;
+    case ProposalRateSource::Probability:
+      std::cout << "proposal_probability=" << *enc_def.proposal_probability;
+      break;
   }
   if (budget_only) {
     std::cout << "  budget=frequency_group('" << *enc_def.frequency_group
@@ -537,7 +538,7 @@ void CoordinatedEncounterManager::proposeForOnePersonOneEncounter(
   }
   if (num_valid == 0) return;
 
-  if (enc_def.rate_from_participation &&
+  if (enc_def.cached_rate_source == ProposalRateSource::Participation &&
       !rollParticipationRate(person, enc_def, current_day, day_type_idx)) {
     return;
   }

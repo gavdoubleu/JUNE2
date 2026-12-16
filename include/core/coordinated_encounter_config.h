@@ -40,6 +40,16 @@ inline constexpr int kDefaultMinAttendees = 2;
 // slots than this is refused when encounters resolve.
 inline constexpr int kMaxSlotsPerDay = 64;
 
+// Where an encounter's Proposal Rate comes from: exactly one per def, decided
+// once by CoordinatedEncounterConfig::resolve from the three input fields
+// (proposal_probability, a csv frequency_group, rate_source: participation).
+// Membership of a budget-only group is separate and combines with any source.
+enum class ProposalRateSource : uint8_t {
+  Probability,     // proposal_probability, rolled per valid slot
+  FrequencyGroup,  // the group's csv rate, rolled once per person and day
+  Participation,   // the host's participation rate, rolled once per day
+};
+
 struct CoordinatedEncounterDef {
   std::string name;
   std::string network;
@@ -55,7 +65,8 @@ struct CoordinatedEncounterDef {
   InviteDistribution daily_max_distribution;  // defaults: type="fixed", count=1
 
   // Probabilities. proposal_probability is one of the three rate sources;
-  // unset when another source supplies the rate.
+  // unset when another source supplies the rate. The three rate-source
+  // fields are input only: read cached_rate_source.
   std::optional<double> proposal_probability;
   InviteDistribution invite_distribution;
   double acceptance_probability = 1.0;
@@ -99,9 +110,11 @@ struct CoordinatedEncounterDef {
   int16_t cached_hop_return_schedule_idx = -1;           // its return_schedule
   int16_t cached_trigger_activity_idx = -1;              // trigger_slots[0]
   std::vector<int16_t> cached_trigger_activity_indices;  // all trigger_slots
-  // Resolved when rate_from_participation: the name-keyed stream of the
+  // Resolved for a Participation def: the name-keyed stream of the
   // daily participation roll.
   uint64_t cached_participation_rng_key = 0;
+  // Set for every def, switched off or not.
+  ProposalRateSource cached_rate_source = ProposalRateSource::Probability;
 };
 
 // Raw row from a frequency-group CSV, resolved for fast per-person lookup.
