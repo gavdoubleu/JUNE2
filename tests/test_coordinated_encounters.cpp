@@ -286,6 +286,14 @@ static EncounterTestWorld buildEncounterWorld(
   return tw;
 }
 
+// Rebuilds the encounter plan from the defs. The plan is a snapshot taken at
+// resolve, so a test that edits a def after building its world resolves
+// again before anything reads the plan.
+static void resolveEncounters(EncounterTestWorld& tw) {
+  tw.config.coordinated_encounters.resolve(tw.world, tw.config.contact_matrices,
+                                           tw.config.schedule);
+}
+
 /**
  * Assigns a schedule to a person.
  *
@@ -385,6 +393,7 @@ TEST_CASE(
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -421,6 +430,7 @@ TEST_CASE(
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 2}, 1.0, 1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -450,6 +460,7 @@ TEST_CASE(
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 0.0, 1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -468,6 +479,7 @@ TEST_CASE("1d. generateProposals — Dead people are never hosts") {
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
   tw.world.people[0].is_dead = true;
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -489,6 +501,7 @@ TEST_CASE("1e. generateProposals — No network partners means no proposals") {
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -512,6 +525,7 @@ TEST_CASE(
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -544,6 +558,7 @@ TEST_CASE(
   tw.config.resolve(tw.world);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -577,6 +592,7 @@ TEST_CASE(
   tw.world.venues[0].type_id = kUnknownVenueTypeId;
   tw.world.buildIndices();
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   CHECK_THROWS_AS(cem.generateProposals(0, proposals, 0), std::runtime_error);
@@ -607,6 +623,7 @@ TEST_CASE(
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   // Find what venue_type_id the virtual matrix resolves to
@@ -621,6 +638,7 @@ TEST_CASE(
   // Now test processProposals with a proposal using the correct venue_type_id
   // Use a fresh CEM to avoid host commitment interference from
   // generateProposals
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem2(tw.world, tw.config, 0);
 
   EncounterProposal good_prop;
@@ -659,18 +677,17 @@ TEST_CASE(
       .mode_matrices["romantic_encounter"]["physical_contact"] =
       ContactMatrix();
   // The world builder already resolved once against a flat matrix of this
-  // name. Clear what that left behind so the id below can only come from
-  // resolving the per-mode matrix.
-  for (auto& enc : tw.config.coordinated_encounters.encounters)
-    enc.cached_virtual_venue_type_id = kUnknownVenueTypeId;
+  // name; resolving again rebuilds the plan, so the id below can only come
+  // from resolving the per-mode matrix.
   tw.config.resolve(tw.world);
 
-  const auto& def = tw.config.coordinated_encounters.encounters.front();
+  const auto& type = tw.config.coordinated_encounters.plan().types().front();
   const auto& ids = tw.config.contact_matrices.matrix_name_to_id;
   REQUIRE(ids.count("romantic_encounter") == 1);
-  CHECK(def.cached_virtual_venue_type_id == ids.at("romantic_encounter"));
-  REQUIRE(def.cached_virtual_venue_type_id != kUnknownVenueTypeId);
+  CHECK(type.virtual_matrix_id == ids.at("romantic_encounter"));
+  REQUIRE(type.virtual_matrix_id != kUnknownVenueTypeId);
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -737,6 +754,7 @@ TEST_CASE(
   REQUIRE(classroom_type_id >= 0);
   REQUIRE(pub_type_id != classroom_type_id);
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   // Proposal with pub type -> should be ACCEPTED
@@ -787,6 +805,7 @@ TEST_CASE(
   addSchedule(tw, 0, "open", {{"all_day", {"leisure", "residence"}}});
   addSchedule(tw, 1, "worker", {{"work_hours", {"work"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal prop;
@@ -835,6 +854,7 @@ TEST_CASE(
   // Person B: worker, no leisure at slot 0
   addSchedule(tw, 1, "has_primary_activity", {{"daytime", {"work"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   // Compute the venue_type_id deterministically using sorted registry
@@ -875,6 +895,7 @@ TEST_CASE("2e. processProposals — Dead invitee produces REJECTED_DEAD") {
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
   tw.world.people[1].is_dead = true;
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal prop;
@@ -906,6 +927,7 @@ TEST_CASE(
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal prop;
@@ -940,6 +962,7 @@ TEST_CASE(
   );
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal prop;
@@ -985,8 +1008,10 @@ TEST_CASE(
 
   const auto& defs = tw.config.coordinated_encounters.encounters;
   REQUIRE(defs[0].allowed_venues == defs[1].allowed_venues);
-  REQUIRE(defs[0].cached_encounter_type_id != defs[1].cached_encounter_type_id);
+  const auto& types = tw.config.coordinated_encounters.plan().types();
+  REQUIRE(types[0].type_id != types[1].type_id);
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal prop;
@@ -1000,7 +1025,7 @@ TEST_CASE(
   prop.slot = 0;
 
   SUBCASE("the second def's proposal is accepted") {
-    prop.encounter_type_id = defs[1].cached_encounter_type_id;
+    prop.encounter_type_id = types[1].type_id;
     std::vector<EncounterReply> replies;
     cem.processProposals({prop}, {prop}, replies, 0);
     REQUIRE(replies.size() == 1);
@@ -1008,7 +1033,7 @@ TEST_CASE(
   }
 
   SUBCASE("the first def's proposal is declined") {
-    prop.encounter_type_id = defs[0].cached_encounter_type_id;
+    prop.encounter_type_id = types[0].type_id;
     std::vector<EncounterReply> replies;
     cem.processProposals({prop}, {prop}, replies, 0);
     REQUIRE(replies.size() == 1);
@@ -1016,7 +1041,7 @@ TEST_CASE(
   }
 
   SUBCASE("a disabled def's proposal matches no def") {
-    prop.encounter_type_id = defs[2].cached_encounter_type_id;
+    prop.encounter_type_id = types[2].type_id;
     std::vector<EncounterReply> replies;
     cem.processProposals({prop}, {prop}, replies, 0);
     REQUIRE(replies.size() == 1);
@@ -1042,6 +1067,7 @@ TEST_CASE(
       2, 1, "pub", "friendships", "social_encounters", false, "", {"leisure"},
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterReply reply;
@@ -1073,6 +1099,7 @@ TEST_CASE(
       2, 1, "pub", "friendships", "social_encounters", false, "", {"leisure"},
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterReply reply;
@@ -1103,6 +1130,7 @@ TEST_CASE(
       4, 1, "pub", "friendships", "social_encounters", false, "", {"leisure"},
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 3}, 1.0, 1.0);
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   std::vector<EncounterReply> replies;
@@ -1138,6 +1166,7 @@ TEST_CASE("3d. finalizeEncounters — venue_type_id is preserved from reply") {
       2, 1, "pub", "friendships", "social_encounters", false, "", {"leisure"},
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterReply reply;
@@ -1185,6 +1214,7 @@ TEST_CASE("4a. Full Pipeline — Physical pair encounter end-to-end") {
                    {{"morning", {"leisure", "residence"}},
                     {"evening", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   // Phase 1: Generate
@@ -1231,6 +1261,7 @@ TEST_CASE(
                    {{"morning", {"leisure", "residence"}},
                     {"evening", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -1292,6 +1323,7 @@ TEST_CASE("4b. Full Pipeline — Virtual pair encounter end-to-end") {
                    {{"morning", {"leisure", "residence"}},
                     {"evening", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   // Phase 1: Generate
@@ -1347,6 +1379,7 @@ TEST_CASE("5a. Stress — No duplicate virtual venue IDs across proposals") {
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -1378,6 +1411,7 @@ TEST_CASE(
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   std::vector<EncounterProposal> proposals;
@@ -1424,6 +1458,7 @@ TEST_CASE("5c. Stress — resetDaily prevents venue ID collision across days") {
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   // Day 1
@@ -1477,6 +1512,7 @@ TEST_CASE(
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   std::vector<EncounterProposal> proposals;
@@ -1534,6 +1570,7 @@ TEST_CASE(
 
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -1577,6 +1614,7 @@ TEST_CASE(
   tw.world.buildIndices();
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -1643,7 +1681,7 @@ static std::set<PersonId> simulateEncounterInjection(
 
   // Pass 1: the real production eligibility computation.
   auto slot_encounters = june::encounters::computeLocalEligibility(
-      encounters, time_slot, current_time, config.coordinated_encounters,
+      encounters, time_slot, current_time, config.coordinated_encounters.plan(),
       world, locations, policy_manager);
 
   // Pass 2: inject the encounters that met their threshold.
@@ -1822,6 +1860,7 @@ TEST_CASE(
     tw.config.coordinated_encounters.encounters[0].min_attendees =
         min_attendees;
 
+    resolveEncounters(tw);
     CoordinatedEncounterManager cem(tw.world, tw.config, 0);
     std::vector<EncounterProposal> proposals;
     cem.generateProposals(0, proposals, 0);
@@ -2234,6 +2273,7 @@ TEST_CASE(
 
   // Override min_attendees to 1
   tw.config.coordinated_encounters.encounters[0].min_attendees = 1;
+  resolveEncounters(tw);
 
   PolicyManager pm(tw.world);
   addLockdownPolicy(pm, tw.world, 0.0, 10.0, 1.0);
@@ -2281,6 +2321,7 @@ TEST_CASE(
       "romantic_encounter", {"leisure"},
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   // Construct a proposal with a bogus encounter_type_id (99) that
@@ -2292,8 +2333,8 @@ TEST_CASE(
   prop.invitee_id = 1;
   prop.venue_id = -5000;
   prop.venue_owner_rank = 0;
-  prop.venue_type_id = tw.config.coordinated_encounters.encounters.front()
-                           .cached_virtual_venue_type_id;
+  prop.venue_type_id =
+      tw.config.coordinated_encounters.plan().types().front().virtual_matrix_id;
   prop.slot = 0;
   prop.encounter_type_id = 99;  // No encounter def has this encounter type
 
@@ -2330,8 +2371,10 @@ TEST_CASE("6e. A reply is judged by the encounter that sent the proposal") {
   prop.venue_owner_rank = 0;
   prop.venue_type_id = 2;  // the pub, shared by both encounters
   prop.slot = 0;
-  prop.encounter_type_id = encounters[1].cached_encounter_type_id;
+  prop.encounter_type_id =
+      tw.config.coordinated_encounters.plan().types()[1].type_id;
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterReply> replies;
   cem.processProposals({prop}, {prop}, replies, 0);
@@ -2640,8 +2683,8 @@ TEST_CASE("7m. Eligibility latches no compliance decision") {
 
   auto locations = initLocations(tw.world);
   auto slot_encounters = june::encounters::computeLocalEligibility(
-      {enc}, 0, 5.0, tw.config.coordinated_encounters, tw.world, locations,
-      &pm);
+      {enc}, 0, 5.0, tw.config.coordinated_encounters.plan(), tw.world,
+      locations, &pm);
 
   REQUIRE(slot_encounters.size() == 1);
   std::set<size_t> eligible(slot_encounters[0].eligible_indices.begin(),
@@ -2692,6 +2735,7 @@ TEST_CASE("8a. Weekend uses weekend schedule slots") {
   tw.config.coordinated_encounters.encounters[0].daily_max_distribution =
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 10};
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem_wd(tw.world, tw.config, 0);
   std::vector<EncounterProposal> weekday_proposals;
   cem_wd.generateProposals(0, weekday_proposals, 0);
@@ -2727,6 +2771,7 @@ TEST_CASE("8b. Per-type budget caps proposals per person") {
   tw.config.coordinated_encounters.encounters[0].daily_max_distribution =
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1};
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -2797,6 +2842,7 @@ TEST_CASE("8c. Priority ordering — higher priority gets slots first") {
         return a.priority < b.priority;
       });
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -2832,6 +2878,7 @@ TEST_CASE(
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   // First proposal: Host 0 invites Person 1 at slot 0
@@ -2887,6 +2934,7 @@ TEST_CASE("8e. Budget clamped to available slots") {
   tw.config.coordinated_encounters.encounters[0].daily_max_distribution =
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 5};
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -2918,6 +2966,7 @@ TEST_CASE("8f. Budget zero skips encounter type entirely") {
   tw.config.coordinated_encounters.encounters[0].daily_max_distribution =
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 0};
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -2963,6 +3012,7 @@ TEST_CASE(
                     {"day", {"leisure", "residence"}},
                     {"evening", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   // Generate proposals on a WEEKEND day
@@ -2986,6 +3036,7 @@ TEST_CASE(
   if (found_morning) {
     // Test 1: processProposals with is_weekend=TRUE should ACCEPT
     {
+      resolveEncounters(tw);
       CoordinatedEncounterManager cem2(tw.world, tw.config, 0);
       std::vector<EncounterReply> replies;
       cem2.processProposals({weekend_morning_prop}, {weekend_morning_prop},
@@ -2998,6 +3049,7 @@ TEST_CASE(
     // Test 2: processProposals with is_weekend=FALSE should REJECT
     // (because weekday slot 0 is "residence", not "leisure")
     {
+      resolveEncounters(tw);
       CoordinatedEncounterManager cem3(tw.world, tw.config, 0);
       std::vector<EncounterReply> replies;
       cem3.processProposals({weekend_morning_prop}, {weekend_morning_prop},
@@ -3011,6 +3063,7 @@ TEST_CASE(
     // All proposals went to slot 2 (evening) which is leisure on both.
     // This is still valid — verify they get accepted
     auto any_prop = proposals[0];
+    resolveEncounters(tw);
     CoordinatedEncounterManager cem2(tw.world, tw.config, 0);
     std::vector<EncounterReply> replies;
     cem2.processProposals({any_prop}, {any_prop}, replies, 1);
@@ -3042,6 +3095,7 @@ TEST_CASE(
                     {"evening", {"leisure", "residence"}}});
 
   // Weekday proposals (budget=3, but only 1 valid slot → clamped to 1)
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem_wd(tw.world, tw.config, 0);
   std::vector<EncounterProposal> weekday_proposals;
   cem_wd.generateProposals(0, weekday_proposals, 0);
@@ -3062,10 +3116,12 @@ TEST_CASE(
 
   // Now process both sets — weekend proposals should have a higher acceptance
   // rate
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem_wd2(tw.world, tw.config, 0);
   std::vector<EncounterReply> wd_replies;
   cem_wd2.processProposals(weekday_proposals, weekday_proposals, wd_replies, 0);
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem_we2(tw.world, tw.config, 0);
   std::vector<EncounterReply> we_replies;
   cem_we2.processProposals(weekend_proposals, weekend_proposals, we_replies, 1);
@@ -3104,6 +3160,7 @@ TEST_CASE(
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   // Create a proposal targeting a non-existent person (simulating remote)
@@ -3142,6 +3199,7 @@ TEST_CASE(
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   // Create a proposal where host_rank differs from the processing rank
@@ -3182,6 +3240,7 @@ TEST_CASE(
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   // Create proposals: host=0 invites person 1 (local) and person 8888 (remote)
@@ -3242,6 +3301,7 @@ TEST_CASE(
   REQUIRE(it != tw.world.person_index.end());
   tw.world.people[it->second].is_dead = true;
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal prop;
@@ -3421,25 +3481,25 @@ TEST_CASE("Encounter type ids — one def owns each, enabled or not") {
     off.trigger_slots = {"leisure", "residence"};
     ce.encounters.push_back(off);
     tw.config.resolve(tw.world);
-    const auto& resolved = ce.encounters[1];
-    const CoordinatedEncounterDef* owner =
-        ce.defFor(resolved.cached_encounter_type_id);
+    const EncounterType& resolved = ce.plan().types()[1];
+    const EncounterType* owner = ce.plan().find(resolved.type_id);
     REQUIRE(owner != nullptr);
     CHECK(owner->name == "social_off");
-    CHECK(resolved.cached_trigger_activity_indices ==
+    CHECK_FALSE(owner->enabled);
+    CHECK(resolved.trigger_activity_indices ==
           std::vector<int16_t>{
               static_cast<int16_t>(tw.world.getActivityIndex("leisure")),
               static_cast<int16_t>(tw.world.getActivityIndex("residence"))});
   }
   SUBCASE("resolving again gives the same table") {
-    const uint8_t type_id = ce.encounters[0].cached_encounter_type_id;
+    const uint8_t type_id = ce.plan().types()[0].type_id;
     tw.config.resolve(tw.world);
-    REQUIRE(ce.defFor(type_id) != nullptr);
-    CHECK(ce.defFor(type_id)->name == "social");
-    CHECK(ce.encounters[0].cached_trigger_activity_indices.size() == 1);
+    REQUIRE(ce.plan().find(type_id) != nullptr);
+    CHECK(ce.plan().find(type_id)->name == "social");
+    CHECK(ce.plan().types()[0].trigger_activity_indices.size() == 1);
   }
   SUBCASE("an id no def has gives nothing") {
-    CHECK(ce.defFor(200) == nullptr);
+    CHECK(ce.plan().find(200) == nullptr);
   }
 }
 
@@ -3468,6 +3528,7 @@ TEST_CASE("freq_group — a match past row 65535 still sets the rate") {
   rows.push_back(everyone);
   tw.config.resolve(tw.world);
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -3502,6 +3563,7 @@ TEST_CASE(
   installFrequencyGroup(tw, "G", /*daily_p=*/1.0);
   tw.config.resolve(tw.world);
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -3533,6 +3595,7 @@ TEST_CASE("freq_group — daily_probability == 0 produces ZERO proposals") {
   installFrequencyGroup(tw, "G", /*daily_p=*/0.0);
   tw.config.resolve(tw.world);
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -3557,6 +3620,7 @@ TEST_CASE(
   installFrequencyGroup(tw, "G", /*daily_p=*/1.0);
   tw.config.resolve(tw.world);
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> day0, day1;
 
@@ -3612,6 +3676,7 @@ TEST_CASE(
   tw.config.coordinated_encounters.encounters.push_back(enc_b);
   tw.config.resolve(tw.world);
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -3638,6 +3703,7 @@ TEST_CASE(
       tw, "open",
       {{"s0", {"leisure", "residence"}}, {"s1", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal p1{};
@@ -3670,6 +3736,7 @@ TEST_CASE(
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal p{};
@@ -3725,6 +3792,7 @@ TEST_CASE(
   installFrequencyGroup(tw, "G", /*daily_p=*/1.0);
   tw.config.resolve(tw.world);
 
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -3782,19 +3850,16 @@ TEST_CASE("9b. The other negative venue ids are not virtual venues") {
 }
 
 namespace {
-// A config whose one def owns encounter_type_id, set by hand rather than by
+// A plan whose one type owns encounter_type_id, built by hand rather than by
 // resolve, with a single trigger activity and min_attendees 2.
-CoordinatedEncounterConfig configOwningTypeId(uint8_t encounter_type_id,
-                                              int16_t trigger_activity_idx) {
-  CoordinatedEncounterConfig encounter_config;
-  CoordinatedEncounterDef def;
-  def.name = "hand_built";
-  def.min_attendees = 2;
-  def.cached_encounter_type_id = encounter_type_id;
-  def.cached_trigger_activity_indices = {trigger_activity_idx};
-  encounter_config.encounters = {def};
-  encounter_config.def_index_by_type_id[encounter_type_id] = 0;
-  return encounter_config;
+EncounterPlan planOwningTypeId(uint8_t encounter_type_id,
+                               int16_t trigger_activity_idx) {
+  EncounterType type;
+  type.name = "hand_built";
+  type.min_attendees = 2;
+  type.type_id = encounter_type_id;
+  type.trigger_activity_indices = {trigger_activity_idx};
+  return EncounterPlan({type}, {});
 }
 }  // namespace
 
@@ -3836,13 +3901,13 @@ TEST_CASE("9c. Eligibility reads the instance, not the def") {
   enc.encounter_type_id = unregistered_encounter_type;
   enc.participants = {0, 1};
 
-  const auto encounter_config = configOwningTypeId(
+  const auto plan = planOwningTypeId(
       unregistered_encounter_type,
       static_cast<int16_t>(tw.world.getActivityIndex("leisure")));
 
   auto locations = initLocations(tw.world);
   auto slot_encounters = june::encounters::computeLocalEligibility(
-      {enc}, 0, 5.0, encounter_config, tw.world, locations, &pm);
+      {enc}, 0, 5.0, plan, tw.world, locations, &pm);
 
   REQUIRE(slot_encounters.size() == 1);
   CHECK(slot_encounters[0].local_eligible == 2);
@@ -3875,14 +3940,13 @@ TEST_CASE("9d. A virtual encounter carrying an unresolvable type never gates") {
   enc.encounter_type_id = 9;
   enc.participants = {0, 1};
 
-  const auto encounter_config = configOwningTypeId(
+  const auto plan = planOwningTypeId(
       9, static_cast<int16_t>(tw.world.getActivityIndex("leisure")));
 
   auto locations = initLocations(tw.world);
   std::vector<june::encounters::EncounterEligibility> slot_encounters;
-  REQUIRE_NOTHROW(
-      slot_encounters = june::encounters::computeLocalEligibility(
-          {enc}, 0, 5.0, encounter_config, tw.world, locations, &pm));
+  REQUIRE_NOTHROW(slot_encounters = june::encounters::computeLocalEligibility(
+                      {enc}, 0, 5.0, plan, tw.world, locations, &pm));
   REQUIRE(slot_encounters.size() == 1);
   CHECK(slot_encounters[0].local_eligible == 2);
 }
@@ -4051,6 +4115,7 @@ TEST_CASE("10e. budget-only group: one shared budget, no group roll") {
   SUBCASE("both hit: one proposal per host") {
     assignSchedules(tw, {makeLeisureSchedule("s", 2, 1.0, 1.0)},
                     [](PersonId) { return 0u; });
+    resolveEncounters(tw);
     CoordinatedEncounterManager cem(tw.world, tw.config, 0);
     std::vector<EncounterProposal> proposals;
     cem.generateProposals(0, proposals, 0);
@@ -4070,14 +4135,14 @@ TEST_CASE("10e. budget-only group: one shared budget, no group roll") {
     sched.slots_by_day_type["workday"].push_back(work_slot);
     sched.participation_by_day_type_id = {{0.0, 1.0, 0.0}, {0.0, 1.0, 0.0}};
     assignSchedules(tw, {sched}, [](PersonId) { return 0u; });
+    resolveEncounters(tw);
     CoordinatedEncounterManager cem(tw.world, tw.config, 0);
     std::vector<EncounterProposal> proposals;
     cem.generateProposals(0, proposals, 0);
     REQUIRE(proposals.size() == 4);
     for (const auto& p : proposals) {
       CHECK(p.encounter_type_id ==
-            tw.config.coordinated_encounters.encounters[1]
-                .cached_encounter_type_id);
+            tw.config.coordinated_encounters.plan().types()[1].type_id);
     }
   }
 }
@@ -4206,6 +4271,7 @@ TEST_CASE("Invitee-only activity - lets the invitee accept") {
       2, 1, "pub", "friendships", "social_encounters", false, "", {"leisure"},
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   giveShiftSchedule(tw);
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal prop;
@@ -4230,6 +4296,7 @@ TEST_CASE("Invitee-only activity - does not let anyone propose") {
       4, 1, "pub", "friendships", "social_encounters", false, "", {"leisure"},
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   giveShiftSchedule(tw);
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
   cem.generateProposals(0, proposals, 0);
@@ -4240,6 +4307,7 @@ TEST_CASE("Invitee-only activity - does not let anyone propose") {
         4, 1, "pub", "friendships", "social_encounters", false, "", {"leisure"},
         InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
     giveShiftSchedule(open, false);
+    resolveEncounters(open);
     CoordinatedEncounterManager open_cem(open.world, open.config, 0);
     std::vector<EncounterProposal> open_proposals;
     open_cem.generateProposals(0, open_proposals, 0);
@@ -4267,9 +4335,10 @@ EncounterTestWorld buildVisitWorld() {
   trip.is_temporary = true;
   trip.flat_slots.resize(2);
   tw.config.schedule.schedule_types = {trip};
-  // Set by hand after resolve, so the visit schedule is marked here too.
-  tw.config.coordinated_encounters.encounters[0].cached_hop_schedule_idx = 0;
-  tw.config.coordinated_encounters.is_visit_schedule = {true};
+  // Resolved again, so the plan picks up the trip as the visit hop.
+  auto& ce = tw.config.coordinated_encounters;
+  ce.encounters[0].hop_schedule = "trip";
+  ce.resolve(tw.world, tw.config.contact_matrices, tw.config.schedule);
   return tw;
 }
 
@@ -4280,6 +4349,7 @@ TEST_CASE("11a. someone still visiting neither proposes nor accepts") {
   // One slot of the trip left: today's first slot.
   tw.world.people[1].schedule_hop = ScheduleHop::begin(0, -1);
   tw.world.people[1].schedule_hop.consumeSlot0();
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   std::vector<EncounterProposal> proposals;
@@ -4296,7 +4366,7 @@ TEST_CASE("11a. someone still visiting neither proposes nor accepts") {
   prop.venue_type_id = 2;
   prop.slot = 0;
   prop.encounter_type_id =
-      tw.config.coordinated_encounters.encounters[0].cached_encounter_type_id;
+      tw.config.coordinated_encounters.plan().types()[0].type_id;
   std::vector<EncounterReply> replies;
   cem.resetDaily();
   cem.processProposals({prop}, {prop}, replies, 0);
@@ -4306,6 +4376,7 @@ TEST_CASE("11a. someone still visiting neither proposes nor accepts") {
 
 TEST_CASE("11b. accepting a visit takes the later slots it covers") {
   auto tw = buildVisitWorld();
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal early;
@@ -4316,7 +4387,7 @@ TEST_CASE("11b. accepting a visit takes the later slots it covers") {
   early.venue_type_id = 2;
   early.slot = 0;
   early.encounter_type_id =
-      tw.config.coordinated_encounters.encounters[0].cached_encounter_type_id;
+      tw.config.coordinated_encounters.plan().types()[0].type_id;
   EncounterProposal late = early;
   late.encounter_id = 2;
   late.slot = 1;
@@ -4333,6 +4404,7 @@ TEST_CASE("11c. a visit after the current one ends is blocked in full") {
   // One slot of the current visit left, so it is over by the second slot.
   tw.world.people[1].schedule_hop = ScheduleHop::begin(0, -1);
   tw.world.people[1].schedule_hop.consumeSlot0();
+  resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal late;
@@ -4343,7 +4415,7 @@ TEST_CASE("11c. a visit after the current one ends is blocked in full") {
   late.venue_type_id = 2;
   late.slot = 1;
   late.encounter_type_id =
-      tw.config.coordinated_encounters.encounters[0].cached_encounter_type_id;
+      tw.config.coordinated_encounters.plan().types()[0].type_id;
   EncounterProposal night = late;
   night.encounter_id = 2;
   night.slot = 2;
@@ -4492,13 +4564,19 @@ TEST_CASE("Encounter daily stats count by type id and print the summary") {
   CHECK(stats.byType(9)[EncounterDailyStats::kParticipants] == 2);
   CHECK(stats.group(0).budget_hits == 1);
 
-  std::vector<CoordinatedEncounterDef> defs(3);
-  defs[0].name = "a";
-  defs[0].cached_encounter_type_id = 3;
-  defs[1].name = "b";
-  defs[1].cached_encounter_type_id = 3;
-  defs[2].name = "c";
-  defs[2].cached_encounter_type_id = 7;
+  // One block per type, in plan order, counted under its own id.
+  std::vector<EncounterType> types(3);
+  types[0].name = "a";
+  types[0].type_id = 3;
+  types[1].name = "b";
+  types[1].type_id = 5;
+  types[2].name = "c";
+  types[2].type_id = 7;
+  const EncounterPlan plan(types, {{"g0", false, 0}, {"g1", false, 0}});
+  const std::string empty_block =
+      "        Proposals:  0\n"
+      "        Accepted:   0 / 0 (0.0%)\n"
+      "        Finalized:  0 encounters, 0 participants\n";
 
   const std::string type_3_block =
       "        Proposals:  4\n"
@@ -4510,11 +4588,8 @@ TEST_CASE("Encounter daily stats count by type id and print the summary") {
       "\n      ========== [ENCOUNTER DAILY SUMMARY] Day 4 ==========\n"
       "      Total proposals: 5  Total finalized: 2\n"
       "      --- a ---\n" +
-      type_3_block + "      --- b ---\n" + type_3_block +
-      "      --- c ---\n"
-      "        Proposals:  0\n"
-      "        Accepted:   0 / 0 (0.0%)\n"
-      "        Finalized:  0 encounters, 0 participants\n"
+      type_3_block + "      --- b ---\n" + empty_block + "      --- c ---\n" +
+      empty_block +
       "      --- frequency_groups (budget rolls) ---\n"
       "        [g0] persons=2 avg_daily_p=0.3750 hits=1 (50.0%) emitted=1 "
       "(100.0% of hits)\n"
@@ -4523,11 +4598,11 @@ TEST_CASE("Encounter daily stats count by type id and print the summary") {
       "      ==================================================\n";
 
   std::ostringstream out;
-  stats.reduceAndPrint(4, defs, {"g0", "g1"}, true, out);
+  stats.reduceAndPrint(4, plan, true, out);
   CHECK(out.str() == expected);
 
   std::ostringstream silent;
-  stats.reduceAndPrint(4, defs, {"g0", "g1"}, false, silent);
+  stats.reduceAndPrint(4, plan, false, silent);
   CHECK(silent.str().empty());
 
   stats.reset(2);

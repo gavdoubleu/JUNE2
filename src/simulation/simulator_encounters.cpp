@@ -23,9 +23,9 @@ namespace {
 void applyEncounterInjection(
     const std::vector<EncounterEligibility>& slot_encounters,
     const std::vector<CoordinatedEncounter>& slot_agenda,
-    const encounters::GlobalEligibility& global,
-    const CoordinatedEncounterConfig& encounter_config, WorldState& world,
-    std::vector<PersonLocation>& locations, DomainManager* domain_mgr) {
+    const encounters::GlobalEligibility& global, const EncounterPlan& plan,
+    WorldState& world, std::vector<PersonLocation>& locations,
+    DomainManager* domain_mgr) {
   for (size_t i = 0; i < slot_encounters.size(); ++i) {
     const auto& ee = slot_encounters[i];
     const auto& enc = slot_agenda[ee.encounter_idx];
@@ -46,10 +46,10 @@ void applyEncounterInjection(
       if (enc.host_subset_index >= 0)
         locations[array_idx].subset_index = enc.host_subset_index;
     }
-    if (const auto hop =
-            encounters::visitHopFor(encounter_config, enc.encounter_type_id))
-      encounters::startVisit(*hop, enc.host_id, ee.eligible_indices, world,
-                             locations);
+    const EncounterType* type = plan.find(enc.encounter_type_id);
+    if (type && type->visit_hop)
+      encounters::startVisit(*type->visit_hop, enc.host_id, ee.eligible_indices,
+                             world, locations);
 
 #ifdef USE_MPI
     // Register virtual venue ownership so the visitor exchange can route
@@ -179,7 +179,7 @@ void Simulator::injectCoordinatedEncountersIntoSlot(int time_slot_index) {
   // the alive + policy-block checks.
   std::vector<EncounterEligibility> slot_encounters = computeLocalEligibility(
       slot_agenda, time_slot_index, current_simulation_time_,
-      config_.coordinated_encounters, world_, locations_,
+      config_.coordinated_encounters.plan(), world_, locations_,
       policy_manager_.get());
 
   // Pass 1.5: in MPI mode, sum local_eligible across ranks for encounters
@@ -196,8 +196,8 @@ void Simulator::injectCoordinatedEncountersIntoSlot(int time_slot_index) {
   // Pass 2: stamp venue_id / encounter_type_id onto eligible participants
   // for encounters that meet their min_required threshold.
   applyEncounterInjection(slot_encounters, slot_agenda, global_ids,
-                          config_.coordinated_encounters, world_, locations_,
-                          domain_mgr_);
+                          config_.coordinated_encounters.plan(), world_,
+                          locations_, domain_mgr_);
 
   // Who the going-ahead encounters asked, for the Contact window. The follow
   // step comes next and may still move some of them.

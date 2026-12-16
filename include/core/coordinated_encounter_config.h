@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "core/encounter_plan.h"
 #include "core/selection_criterion.h"
 #include "core/types.h"
 
@@ -20,35 +21,9 @@ struct WorldState;
 // Coordinated Encounters Configuration
 // =============================================================================
 
-// Distribution type for invite counts and daily budgets (uint8_t for fast
-// comparison)
-enum class DistributionType : uint8_t { POISSON = 0, BINOMIAL, FIXED };
-
-DistributionType parseDistributionType(const std::string& s);
-struct InviteDistribution {
-  DistributionType type = DistributionType::FIXED;
-  double mean = 1.0;  // For poisson: λ (expected number of invites)
-  double p = 0.5;     // For binomial: per-friend invite probability
-  int count = 1;      // For fixed: exact number of invites
-};
-
-// An encounter needs at least this many attendees unless its def says
-// otherwise: an encounter with yourself is not an encounter.
-inline constexpr int kDefaultMinAttendees = 2;
-
 // A host's slots for one day are tracked in a 64-bit mask, so a day with more
 // slots than this is refused when encounters resolve.
 inline constexpr int kMaxSlotsPerDay = 64;
-
-// Where an encounter's Proposal Rate comes from: exactly one per def, decided
-// once by CoordinatedEncounterConfig::resolve from the three input fields
-// (proposal_probability, a csv frequency_group, rate_source: participation).
-// Membership of a budget-only group is separate and combines with any source.
-enum class ProposalRateSource : uint8_t {
-  Probability,     // proposal_probability, rolled per valid slot
-  FrequencyGroup,  // the group's csv rate, rolled once per person and day
-  Participation,   // the host's participation rate, rolled once per day
-};
 
 struct CoordinatedEncounterDef {
   std::string name;
@@ -66,7 +41,7 @@ struct CoordinatedEncounterDef {
 
   // Probabilities. proposal_probability is one of the three rate sources;
   // unset when another source supplies the rate. The three rate-source
-  // fields are input only: read cached_rate_source.
+  // fields are input only: the plan carries the resolved rate source.
   std::optional<double> proposal_probability;
   InviteDistribution invite_distribution;
   double acceptance_probability = 1.0;
@@ -98,23 +73,6 @@ struct CoordinatedEncounterDef {
   // Optional temporary schedule an invitee hops onto on going to the
   // encounter (e.g. an overnight stay). Empty = no hop. The host never hops.
   std::string hop_schedule = "";
-
-  // Pre-resolved caches (populated by CoordinatedEncounterConfig::resolve)
-  ActivityMask trigger_mask = 0;  // Bitmask of trigger activity indices
-  int cached_network_idx = -1;    // Resolved network type index
-  uint8_t cached_encounter_type_id =
-      kDefaultEncounterTypeId;  // Resolved encounter type ID
-  int cached_virtual_venue_type_id =
-      kUnknownVenueTypeId;               // Resolved virtual venue type ID
-  int16_t cached_hop_schedule_idx = -1;  // hop_schedule; -1 = no hop
-  int16_t cached_hop_return_schedule_idx = -1;           // its return_schedule
-  int16_t cached_trigger_activity_idx = -1;              // trigger_slots[0]
-  std::vector<int16_t> cached_trigger_activity_indices;  // all trigger_slots
-  // Resolved for a Participation def: the name-keyed stream of the
-  // daily participation roll.
-  uint64_t cached_participation_rng_key = 0;
-  // Set for every def, switched off or not.
-  ProposalRateSource cached_rate_source = ProposalRateSource::Probability;
 };
 
 // Raw row from a frequency-group CSV, resolved for fast per-person lookup.
@@ -136,42 +94,27 @@ struct FrequencyGroup {
   bool budget_only = false;
 };
 
+// A def's one Proposal Rate source. Throws unless it declares exactly one.
+ProposalRateSource rateSourceOf(
+    const CoordinatedEncounterDef& enc,
+    const std::unordered_map<std::string, FrequencyGroup>& frequency_groups);
+
 struct CoordinatedEncounterConfig {
   bool enabled = false;
   std::vector<CoordinatedEncounterDef> encounters;
   std::unordered_map<std::string, FrequencyGroup> frequency_groups;
 
-  // Checks every def, however it was built (loader or code), then fills the
-  // caches. Every encounter config error is raised here.
-  void resolve(WorldState& world, ContactMatrixConfig& contact_matrices,
+  // Checks every def, however it was built (loader or code), then builds
+  // the plan. Every encounter config error is raised here. Appends each
+  // def's name to world.encounter_type_names.
+  void resolve(WorldState& world, const ContactMatrixConfig& contact_matrices,
                const ScheduleConfig& schedule);
 
-  // The def that owns an encounter type id, enabled or not; nullptr if none.
-  // Every reader keyed on a type id asks here, so all of them get their
-  // answers from the same def.
-  const CoordinatedEncounterDef* defFor(uint8_t encounter_type_id) const {
-    const int16_t index = def_index_by_type_id[encounter_type_id];
-    return index < 0 ? nullptr : &encounters[static_cast<size_t>(index)];
-  }
-
-  // Whether a schedule is some def's hop_schedule (enabled or not).
-  bool isVisitSchedule(int16_t schedule_idx) const {
-    return schedule_idx >= 0 &&
-           static_cast<size_t>(schedule_idx) < is_visit_schedule.size() &&
-           is_visit_schedule[static_cast<size_t>(schedule_idx)];
-  }
-
-  // Filled by resolve. An index into encounters, not a pointer, so a copied
-  // config stays valid.
-  std::array<int16_t, 256> def_index_by_type_id = makeEmptyDefIndex();
-  std::vector<bool> is_visit_schedule;  // indexed by schedule type
+  // Every encounter type, resolved; empty when switched off.
+  const EncounterPlan& plan() const { return plan_; }
 
  private:
-  static std::array<int16_t, 256> makeEmptyDefIndex() {
-    std::array<int16_t, 256> index;
-    index.fill(-1);
-    return index;
-  }
+  EncounterPlan plan_;
 };
 
 }  // namespace june

@@ -916,8 +916,8 @@ std::string joinBorrowed(const std::vector<BorrowedDefault>& borrowed) {
 }  // namespace
 
 void ContactMatrixConfig::finalizeResolvedMatrices(
-    const WorldState& world,
-    const std::vector<std::string>& disease_mode_names) {
+    const WorldState& world, const std::vector<std::string>& disease_mode_names,
+    const std::vector<VirtualEncounterMatrix>& virtual_encounters) {
   // A disease that declares no modes still transmits through one unnamed
   // channel, and the FOI loop still asks for mode 0, so resolve a single
   // nameless mode for it rather than leaving an empty table behind.
@@ -1006,17 +1006,24 @@ void ContactMatrixConfig::finalizeResolvedMatrices(
   // venue mixes under that venue's matrix, so it needs none of its own and
   // demanding one would refuse a perfectly well-formed scenario. Sorted, so
   // the pairs reported below come out in the same order on every rank.
-  std::vector<uint8_t> virtual_ids = virtual_encounter_type_ids;
-  std::sort(virtual_ids.begin(), virtual_ids.end());
-  virtual_ids.erase(std::unique(virtual_ids.begin(), virtual_ids.end()),
-                    virtual_ids.end());
+  std::vector<VirtualEncounterMatrix> virtual_by_id = virtual_encounters;
+  std::stable_sort(virtual_by_id.begin(), virtual_by_id.end(),
+                   [](const auto& a, const auto& b) {
+                     return a.encounter_type_id < b.encounter_type_id;
+                   });
+  virtual_by_id.erase(std::unique(virtual_by_id.begin(), virtual_by_id.end(),
+                                  [](const auto& a, const auto& b) {
+                                    return a.encounter_type_id ==
+                                           b.encounter_type_id;
+                                  }),
+                      virtual_by_id.end());
+  virtual_matrix_name_by_id.assign(n_enc_types, std::string());
 
-  for (uint8_t eid : virtual_ids) {
+  for (const VirtualEncounterMatrix& virtual_encounter : virtual_by_id) {
+    const uint8_t eid = virtual_encounter.encounter_type_id;
     if (static_cast<size_t>(eid) >= n_enc_types) continue;
-    auto name_it = virtual_matrix_names.find(eid);
-    const std::string& matrix_name = name_it != virtual_matrix_names.end()
-                                         ? name_it->second
-                                         : world.encounter_type_names[eid];
+    const std::string& matrix_name = virtual_encounter.matrix_name;
+    virtual_matrix_name_by_id[eid] = matrix_name;
     for (int m = 0; m < n_modes; ++m) {
       resolved_virtual_by_id[eid][m] =
           resolveOne(matrix_name, m, /*is_virtual=*/true);

@@ -101,7 +101,7 @@ std::vector<InjectedEncounter> goingAhead(
 std::vector<EncounterEligibility> computeLocalEligibility(
     const std::vector<CoordinatedEncounter>& daily_encounters,
     int time_slot_index, double current_simulation_time,
-    const CoordinatedEncounterConfig& encounter_config, const WorldState& world,
+    const EncounterPlan& plan, const WorldState& world,
     const std::vector<PersonLocation>& locations,
     PolicyManager* policy_manager) {
   std::vector<EncounterEligibility> slot_encounters;
@@ -109,8 +109,7 @@ std::vector<EncounterEligibility> computeLocalEligibility(
     const auto& enc = daily_encounters[ei];
     if (enc.slot != time_slot_index) continue;
 
-    const CoordinatedEncounterDef* def =
-        encounter_config.defFor(enc.encounter_type_id);
+    const EncounterType* type = plan.find(enc.encounter_type_id);
 
     // A virtual encounter occupies no Venue, so it never passes a venue gate.
     // Reading enc.venue_type_id for one would take a contact-matrix id for a
@@ -132,11 +131,11 @@ std::vector<EncounterEligibility> computeLocalEligibility(
 
       const Person& person = world.people[array_idx];
       if (person.is_dead) continue;
-      if (onVisit(encounter_config, person)) continue;
+      if (onVisit(plan, person)) continue;
 
       bool policy_blocked = false;
-      if (policy_manager && def) {
-        for (int16_t trigger_act_idx : def->cached_trigger_activity_indices) {
+      if (policy_manager && type) {
+        for (int16_t trigger_act_idx : type->trigger_activity_indices) {
           if (policy_manager->suppressesParticipation(
                   person, trigger_act_idx, slot_venue_type,
                   current_simulation_time)) {
@@ -148,7 +147,7 @@ std::vector<EncounterEligibility> computeLocalEligibility(
       if (!policy_blocked) eligible_indices.push_back(array_idx);
     }
 
-    const int min_required = def ? def->min_attendees : kDefaultMinAttendees;
+    const int min_required = type ? type->min_attendees : kDefaultMinAttendees;
 
     EncounterEligibility ee;
     ee.encounter_idx = ei;

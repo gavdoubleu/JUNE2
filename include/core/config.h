@@ -438,19 +438,6 @@ struct ContactMatrixConfig {
   // Contact matrices per venue type
   std::unordered_map<std::string, ContactMatrix> matrices;
 
-  // Mapping from encounter_type_id -> virtual_contact_matrix name
-  // Populated during CoordinatedEncounterConfig::resolve()
-  std::unordered_map<uint8_t, std::string> virtual_matrix_names;
-
-  // Encounter type ids that take place at a virtual venue, sorted. Only these
-  // ever consult a virtual matrix: an encounter held at a physical venue mixes
-  // its participants with everyone else there, under that venue's own matrix,
-  // so it needs no matrix of its own. Populated during
-  // CoordinatedEncounterConfig::resolve() for every is_virtual encounter,
-  // including ones that named no matrix, since that omission is exactly what
-  // load-time resolution should catch.
-  std::vector<uint8_t> virtual_encounter_type_ids;
-
   // Deterministic name→id mapping (sorted map ensures consistent IDs across
   // ranks). Built by resolve().
   std::map<std::string, int> matrix_name_to_id;
@@ -554,9 +541,24 @@ struct ContactMatrixConfig {
   ///
   /// Keyed to the world's global registries, never to which venues happen to
   /// live on this rank, so a scenario loads everywhere or fails everywhere.
+  ///
+  /// `virtual_encounters` lists every encounter type held at a virtual venue
+  /// with the matrix it mixes under (EncounterPlan::virtualMatrices). Only
+  /// these get a virtual matrix: one held at a physical venue mixes under that
+  /// venue's own matrix.
   void finalizeResolvedMatrices(
       const WorldState& world,
-      const std::vector<std::string>& disease_mode_names);
+      const std::vector<std::string>& disease_mode_names,
+      const std::vector<VirtualEncounterMatrix>& virtual_encounters = {});
+
+  /// The matrix name a virtual encounter type mixes under, as passed to
+  /// finalizeResolvedMatrices; empty if it was not passed.
+  const std::string& virtualMatrixName(uint8_t encounter_type_id) const {
+    static const std::string kNone;
+    return encounter_type_id < virtual_matrix_name_by_id.size()
+               ? virtual_matrix_name_by_id[encounter_type_id]
+               : kNone;
+  }
 
   /// Validates the disease's mode list against this config's own: duplicate
   /// disease mode names throw, and a contact_matrices.yaml mode that no
@@ -594,6 +596,8 @@ struct ContactMatrixConfig {
   // property and callers asking for them should not have to name a mode.
   std::vector<const ContactMatrix*> bin_structure_by_id;
   std::vector<const ContactMatrix*> virtual_bin_structure_by_id;
+  // [encounter_type_id] → its virtual matrix name; empty if not virtual.
+  std::vector<std::string> virtual_matrix_name_by_id;
 
   // [disease_mode_index] → the default matrix for that mode, or nullptr.
   // Rebuilt against the disease's own mode list by finalizeDefaultModeMatrices

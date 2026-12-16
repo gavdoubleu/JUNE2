@@ -466,8 +466,9 @@ Simulator::Simulator(WorldState& world, Config& config,
     // Resolve every (type, mode) the world can present, so transmission reads
     // a complete table instead of walking a fallback chain per lookup, and a
     // scenario leaning on the scenario-wide default says so here.
-    config_.contact_matrices.finalizeResolvedMatrices(world_,
-                                                      disease_mode_names);
+    config_.contact_matrices.finalizeResolvedMatrices(
+        world_, disease_mode_names,
+        config_.coordinated_encounters.plan().virtualMatrices());
   }
 
   // Initialize fomite state on venues before epidemiology

@@ -110,12 +110,12 @@ std::vector<InjectedEncounter> goingAhead(
 // a hop swap or a compliance latch on the strength of it. No venue is handed
 // to the policy, only the type, because nothing is pinned.
 //
-// Trigger activities and min_attendees come from the def owning the
-// encounter's type id (CoordinatedEncounterConfig::defFor); an encounter with
-// no owner is checked against no trigger and needs kDefaultMinAttendees.
+// Trigger activities and min_attendees come from the plan's type owning the
+// encounter's type id (EncounterPlan::find); an encounter with no owner is
+// checked against no trigger and needs kDefaultMinAttendees.
 //
 // A virtual encounter is at no Venue at all, so its Slot Venue Type is absent
-// rather than enc.venue_type_id. The def carries no virtual/physical flag:
+// rather than enc.venue_type_id. The type carries no virtual/physical flag:
 // CoordinatedEncounter::venue_type_id is polysemous — a world venue-type id for
 // a physical encounter, a contact-matrix registry id for a virtual one — and
 // the two registries are independently ordered, so the integers alias. Which
@@ -124,7 +124,7 @@ std::vector<InjectedEncounter> goingAhead(
 std::vector<EncounterEligibility> computeLocalEligibility(
     const std::vector<CoordinatedEncounter>& daily_encounters,
     int time_slot_index, double current_simulation_time,
-    const CoordinatedEncounterConfig& encounter_config, const WorldState& world,
+    const EncounterPlan& plan, const WorldState& world,
     const std::vector<PersonLocation>& locations,
     PolicyManager* policy_manager);
 

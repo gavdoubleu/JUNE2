@@ -165,6 +165,7 @@ set(JUNE_CORE_SOURCES
     src/core/config.cpp
     src/core/config_checks.cpp
     src/core/coordinated_encounter_config.cpp
+    src/core/encounter_plan.cpp
     src/core/follow_rules_config.cpp
     src/core/world_state.cpp
     src/activity/coordinated_encounter_manager.cpp
@@ -423,7 +424,8 @@ if(BUILD_TESTING)
       test_drug_course
       test_response_runner
       test_contact_window
-      test_visit_hop)
+      test_visit_hop
+      test_encounter_plan)
   add_executable(june_tests tests/june_tests_main.cpp)
   set(JUNE_STANDARD_TEST_SOURCES)
   foreach(test_name IN LISTS JUNE_STANDARD_TESTS)
