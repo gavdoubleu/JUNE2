@@ -622,7 +622,7 @@ void broadcastHostLocations(WorldState& world,
 }  // namespace
 
 void Simulator::injectFollowsIntoSlot(int time_slot_index) {
-  const auto& rules = config_.coordinated_encounters.follows;
+  const auto& rules = config_.follows.rules;
   if (rules.empty()) return;
   if (follow_state_.size() != rules.size()) follow_state_.resize(rules.size());
 
@@ -942,7 +942,7 @@ void Simulator::recordEncounterAttendance() {
   exchange = domain_mgr_ != nullptr && domain_mgr_->getNumRanks() > 1;
 #endif
   // Every rank takes the same branches, since both inputs are the same on all
-  exchange = exchange && !config_.coordinated_encounters.follows.empty();
+  exchange = exchange && !config_.follows.rules.empty();
 
   // Followers live on their own rank, and so does the encounter they join, or
   // not: share the placements, then the records that gained a follower.

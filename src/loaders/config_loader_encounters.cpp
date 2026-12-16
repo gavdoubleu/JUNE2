@@ -342,11 +342,9 @@ CoordinatedEncounterDef parseEncounter(
   return enc_def;
 }
 
-}  // namespace
-
-CoordinatedEncounterConfig ConfigLoader::loadCoordinatedEncounters(
-    const std::string& filename) {
-  CoordinatedEncounterConfig config;
+// Open a coordinated_encounters file and check its top level. Shared by
+// loadCoordinatedEncounters and loadFollowRules, which read the same file.
+YAML::Node loadEncountersRoot(const std::string& filename) {
   if (!std::filesystem::exists(filename)) {
     throw std::runtime_error(
         "coordinated_encounters file not found: " + filename +
@@ -360,11 +358,21 @@ CoordinatedEncounterConfig ConfigLoader::loadCoordinatedEncounters(
         " parsed to a null root node (file empty or malformed).");
   }
   rejectUnknownKeys(root, {"coordinated_encounters"}, filename + ": ");
+  return root;
+}
+
+}  // namespace
+
+CoordinatedEncounterConfig ConfigLoader::loadCoordinatedEncounters(
+    const std::string& filename) {
+  CoordinatedEncounterConfig config;
+  YAML::Node root = loadEncountersRoot(filename);
   if (!root["coordinated_encounters"]) return config;
   const auto& ce_node = root["coordinated_encounters"];
   rejectUnknownKeys(ce_node,
                     {"enabled", "frequency_groups", "encounters", "follows"},
                     filename + ": ", " in 'coordinated_encounters'");
+  // `follows` is accepted here but read by loadFollowRules.
 
   if (ce_node["enabled"]) {
     config.enabled = ce_node["enabled"].as<bool>();
@@ -403,10 +411,20 @@ CoordinatedEncounterConfig ConfigLoader::loadCoordinatedEncounters(
         return a.priority < b.priority;
       });
 
-  // Optional follow rules. Independent of the encounters above: they work even
-  // when coordinated_encounters.enabled is false. A scenario writes either a
-  // single `follow:` block (sugar for one rule) or a `follows:` sequence, never
-  // both. Each rule resolves independently in list order.
+  return config;
+}
+
+
+FollowRulesConfig ConfigLoader::loadFollowRules(const std::string& filename) {
+  FollowRulesConfig config;
+  YAML::Node root = loadEncountersRoot(filename);
+  if (!root["coordinated_encounters"]) return config;
+  const auto& ce_node = root["coordinated_encounters"];
+
+  // Optional follow rules. Independent of the encounters in the same file:
+  // they work even when coordinated_encounters.enabled is false. A scenario
+  // writes them as a `follows:` sequence. Each rule resolves independently in
+  // list order.
   // eligibility / host_eligibility take the engine's ordinary person criteria,
   // the same {property, operator, value} entries a policy's applies_to or a
   // frequency group's filters take. A rule that wants toddlers says
@@ -516,14 +534,14 @@ CoordinatedEncounterConfig ConfigLoader::loadCoordinatedEncounters(
 
   if (ce_node["follows"]) {
     for (const auto& fn : ce_node["follows"])
-      config.follows.push_back(parseFollowRule(fn));
+      config.rules.push_back(parseFollowRule(fn));
   }
 
   // A rule's name defaults to its position and keys its checkpoint shard, so it
   // must be a valid HDF5 group token and unique across the list.
   std::unordered_set<std::string> seen_names;
-  for (size_t i = 0; i < config.follows.size(); ++i) {
-    FollowConfig& f = config.follows[i];
+  for (size_t i = 0; i < config.rules.size(); ++i) {
+    FollowConfig& f = config.rules[i];
     if (f.name.empty()) f.name = std::to_string(i);
     if (f.name.find('/') != std::string::npos)
       throw std::runtime_error("follow rule name '" + f.name +

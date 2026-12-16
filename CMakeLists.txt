@@ -164,6 +164,7 @@ set(JUNE_CORE_SOURCES
     src/activity/on_the_fly_venue_allocator.cpp
     src/core/config.cpp
     src/core/config_checks.cpp
+    src/core/follow_rules_config.cpp
     src/core/world_state.cpp
     src/activity/coordinated_encounter_manager.cpp
     src/activity/encounter_daily_stats.cpp
