@@ -118,6 +118,8 @@ class Simulator {
   // Null unless the case response file has responses
   std::unique_ptr<ResponseRunner> response_runner_;
   std::unique_ptr<CoordinatedEncounterManager> coordinated_encounter_manager_;
+  // How the negotiation crosses ranks; set with the manager.
+  std::unique_ptr<EncounterExchange> encounter_exchange_;
   // Today's encounters on this rank, deduped and split by slot. Built once by
   // negotiateAndLogDailyEncounters; injection only reads it.
   encounters::DailyAgenda encounter_agenda_;
@@ -171,11 +173,9 @@ class Simulator {
   void simulateTimeSlot(const TimeSlot& slot, int time_slot_index,
                         int day_type_idx, double delta_hours);
 
-  // Coordinated-encounter daily negotiation: generate proposals locally,
-  // exchange across ranks, process, exchange replies, finalize, log locally,
-  // broadcast finalized encounters so remote participants pick them up, and
-  // build the day's agenda from this rank's share. Runs the full Phases 1–4
-  // when coordinated_encounter_manager_ is set.
+  // Negotiates the day's coordinated encounters, logs the ones this rank
+  // hosts, and builds the day's agenda from those and the remote ones with a
+  // participant here. No-op without coordinated_encounter_manager_.
   void negotiateAndLogDailyEncounters(int day);
 
   // Log this rank's finalized encounters, each with its group_id. Called

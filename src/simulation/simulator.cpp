@@ -502,9 +502,11 @@ Simulator::Simulator(WorldState& world, Config& config,
   // Switched off, there is no manager, and every encounter step returns
   // early. Every rank reads the same config, so all skip the collective
   // exchanges together.
-  if (config_.coordinated_encounters.enabled)
+  if (config_.coordinated_encounters.enabled) {
     coordinated_encounter_manager_ =
         std::make_unique<CoordinatedEncounterManager>(world_, config_, rank);
+    encounter_exchange_ = makeEncounterExchange(domain_mgr_);
+  }
 
   // Resolve infection seed selection criteria against the loaded world.
   infection_seeder_->resolveConfig(world_);

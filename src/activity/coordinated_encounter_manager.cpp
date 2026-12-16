@@ -36,9 +36,6 @@ int sampleCountFromDistribution(const Dist& dist, int n_for_binomial,
   return default_val;
 }
 
-using ProposalKey = CoordinatedEncounterManager::ProposalKey;
-using ProposalSet = CoordinatedEncounterManager::ProposalSet;
-
 // Sorts proposals by (invitee, slot, encounter_id, host) so that the same
 // invitee processes proposals for the same slot in the same order regardless
 // of which rank generated them. Required for MPI-determinism of the
@@ -57,31 +54,6 @@ std::vector<EncounterProposal> buildSortedProposals(
               return a.host_id < b.host_id;
             });
   return sorted;
-}
-
-// Builds the (host, invitee, slot, encounter_type) lookup set from BOTH
-// incoming and local-host proposals, so the mutual-proposal check works
-// across MPI ranks. Only virtual encounters ever ask it (the bypass is for
-// them alone), and a proposal's reverse has the same type, so only proposals
-// of a virtual type go in.
-template <typename IsVirtual>
-ProposalSet buildProposalKeySet(
-    const std::vector<EncounterProposal>& incoming,
-    const std::vector<EncounterProposal>& host_proposals,
-    IsVirtual is_virtual) {
-  ProposalSet s;
-  for (const auto* list : {&incoming, &host_proposals}) {
-    for (const auto& p : *list) {
-      if (is_virtual(p.encounter_type_id))
-        s.insert({p.host_id, p.invitee_id, p.slot, p.encounter_type_id});
-    }
-  }
-  return s;
-}
-
-bool hasMutualProposal(const ProposalSet& s, const EncounterProposal& prop) {
-  return s.count({prop.invitee_id, prop.host_id, prop.slot,
-                  prop.encounter_type_id}) > 0;
 }
 
 // Slots first .. first+count-1 as a 64-bit slot mask, clipped to 0..63.
@@ -107,15 +79,53 @@ uint32_t firstMatchingRow(const Person& person, const WorldState& world,
 
 }  // namespace
 
-size_t CoordinatedEncounterManager::ProposalKeyHash::operator()(
-    const ProposalKey& k) const {
-  size_t h = std::hash<int>{}(k.host);
-  h ^= std::hash<int>{}(k.invitee) + 0x9e3779b9 + (h << 6) + (h >> 2);
-  h ^= std::hash<int>{}(k.slot) + 0x9e3779b9 + (h << 6) + (h >> 2);
-  h ^= std::hash<uint8_t>{}(k.encounter_type_id) + 0x9e3779b9 + (h << 6) +
-       (h >> 2);
-  return h;
-}
+// A proposal (host=A, invitee=B, slot=S, type=T) is mutual iff the reverse
+// (B->A, S, T) is also in the set. Holds incoming and local-host proposals
+// alike, so the check works across MPI ranks. Only virtual encounters ever
+// ask it (the bypass is for them alone), and a proposal's reverse has the
+// same type, so only proposals of a virtual type go in.
+struct CoordinatedEncounterManager::ProposalSet {
+  struct Key {
+    PersonId host;
+    PersonId invitee;
+    int slot;
+    uint8_t encounter_type_id;
+
+    bool operator==(const Key& o) const {
+      return host == o.host && invitee == o.invitee && slot == o.slot &&
+             encounter_type_id == o.encounter_type_id;
+    }
+  };
+  struct KeyHash {
+    size_t operator()(const Key& k) const {
+      size_t h = std::hash<int>{}(k.host);
+      h ^= std::hash<int>{}(k.invitee) + 0x9e3779b9 + (h << 6) + (h >> 2);
+      h ^= std::hash<int>{}(k.slot) + 0x9e3779b9 + (h << 6) + (h >> 2);
+      h ^= std::hash<uint8_t>{}(k.encounter_type_id) + 0x9e3779b9 + (h << 6) +
+           (h >> 2);
+      return h;
+    }
+  };
+
+  template <typename IsVirtual>
+  ProposalSet(const std::vector<EncounterProposal>& incoming,
+              const std::vector<EncounterProposal>& host_proposals,
+              IsVirtual is_virtual) {
+    for (const auto* list : {&incoming, &host_proposals}) {
+      for (const auto& p : *list) {
+        if (is_virtual(p.encounter_type_id))
+          keys.insert({p.host_id, p.invitee_id, p.slot, p.encounter_type_id});
+      }
+    }
+  }
+
+  bool hasMutual(const EncounterProposal& prop) const {
+    return keys.count({prop.invitee_id, prop.host_id, prop.slot,
+                       prop.encounter_type_id}) > 0;
+  }
+
+  std::unordered_set<Key, KeyHash> keys;
+};
 
 CoordinatedEncounterManager::CoordinatedEncounterManager(
     const WorldState& world, const Config& config, int mpi_rank)
@@ -423,7 +433,7 @@ bool CoordinatedEncounterManager::isScheduleCompatible(
 }
 
 // =============================================================================
-// Main public methods (now thin orchestrators)
+// The day's steps, run in order by negotiateDay
 // =============================================================================
 
 void CoordinatedEncounterManager::generateProposals(
@@ -513,7 +523,7 @@ void CoordinatedEncounterManager::processProposals(
     std::vector<EncounterReply>& out_replies, int day_type_idx) {
   std::vector<EncounterProposal> sorted_proposals =
       buildSortedProposals(in_proposals);
-  ProposalSet proposal_set = buildProposalKeySet(
+  const ProposalSet proposal_set(
       sorted_proposals, host_proposals, [this](uint8_t type_id) {
         const EncounterType* type = plan_.find(type_id);
         return type != nullptr && type->is_virtual;
@@ -576,8 +586,7 @@ EncounterReply CoordinatedEncounterManager::replyForOneProposal(
   const SlotMask taken = slotRange(prop.slot, slots_taken);
   const bool committed = (committed_slots_[invitee_idx] & taken) != 0;
   if (prop.slot < visitSlotsLeft(invitee) ||
-      (committed &&
-       !(matched->is_virtual && hasMutualProposal(proposal_set, prop)))) {
+      (committed && !(matched->is_virtual && proposal_set.hasMutual(prop)))) {
     reply.status = ReplyStatus::REJECTED_ALREADY_COMMITTED;
     return reply;
   }
@@ -667,6 +676,33 @@ void CoordinatedEncounterManager::finalizeEncounters(
 
     out_finalized.push_back(std::move(final_ev));
   }
+}
+
+CoordinatedEncounterManager::NegotiatedDay
+CoordinatedEncounterManager::negotiateDay(int current_day, int day_type_idx,
+                                          EncounterExchange& exchange) {
+  resetDaily();
+
+  std::vector<EncounterProposal> local_proposals;
+  generateProposals(current_day, local_proposals, day_type_idx);
+  stats_.countProposals(local_proposals);
+
+  // The local proposals stay, for the mutual-proposal check.
+  const std::vector<EncounterProposal> proposals_here =
+      exchange.proposals(local_proposals);
+  std::vector<EncounterReply> local_replies;
+  processProposals(proposals_here, local_proposals, local_replies,
+                   day_type_idx);
+
+  const std::vector<EncounterReply> replies_here =
+      exchange.replies(std::move(local_replies));
+  stats_.countReplies(replies_here);
+
+  NegotiatedDay negotiated;
+  finalizeEncounters(replies_here, negotiated.hosted);
+  stats_.countFinalized(negotiated.hosted);
+  negotiated.remote = exchange.remoteFinalised(negotiated.hosted);
+  return negotiated;
 }
 
 void CoordinatedEncounterManager::printDailyEncounterSummary(int day) const {

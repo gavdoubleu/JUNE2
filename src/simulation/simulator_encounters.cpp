@@ -74,72 +74,17 @@ void applyEncounterInjection(
 
 void Simulator::negotiateAndLogDailyEncounters(int day) {
   if (!coordinated_encounter_manager_) return;
-  coordinated_encounter_manager_->resetDaily();
+  CoordinatedEncounterManager::NegotiatedDay negotiated =
+      coordinated_encounter_manager_->negotiateDay(
+          day, config_.schedule.getDayTypeIndex(day), *encounter_exchange_);
 
-  int encounter_day_type_idx = config_.schedule.getDayTypeIndex(day);
+  // Only this rank's hosted encounters, so none is logged twice.
+  logFinalizedEncountersLocally(negotiated.hosted, day);
 
-  // Phase 1: Generate proposals locally
-  std::vector<EncounterProposal> local_proposals;
-  coordinated_encounter_manager_->generateProposals(day, local_proposals,
-                                                    encounter_day_type_idx);
-
-  // Accumulate proposal stats for debug summary
-  coordinated_encounter_manager_->accumulateProposalStats(local_proposals);
-
-  // Phase 2: Exchange proposals across ranks, then process.
-  // Keep local_proposals alive for mutual proposal detection.
-  std::vector<EncounterProposal> all_proposals;
-#ifdef USE_MPI
-  if (domain_mgr_) {
-    domain_mgr_->exchangeEncounterProposals(local_proposals, all_proposals);
-  } else {
-    all_proposals = local_proposals;  // copy, not move
-  }
-#else
-  all_proposals = local_proposals;  // copy, not move
-#endif
-
-  std::vector<EncounterReply> local_replies;
-  coordinated_encounter_manager_->processProposals(
-      all_proposals, local_proposals, local_replies, encounter_day_type_idx);
-
-  // Phase 3: Exchange replies back to host ranks, then finalize
-  std::vector<EncounterReply> all_replies;
-#ifdef USE_MPI
-  if (domain_mgr_) {
-    domain_mgr_->exchangeEncounterReplies(local_replies, all_replies);
-  } else {
-    all_replies = std::move(local_replies);
-  }
-#else
-  all_replies = std::move(local_replies);
-#endif
-
-  // Accumulate reply stats for debug summary
-  coordinated_encounter_manager_->accumulateReplyStats(all_replies);
-
-  std::vector<CoordinatedEncounter> finalized;
-  coordinated_encounter_manager_->finalizeEncounters(all_replies, finalized);
-
-  // Accumulate finalize stats for debug summary
-  coordinated_encounter_manager_->accumulateFinalizeStats(finalized);
-
-  // Log locally-finalized encounters to HDF5 BEFORE merging remote ones, so
-  // cross-rank encounters never get double-logged.
-  logFinalizedEncountersLocally(finalized, day);
-
-  // Phase 4: Exchange finalized encounters so remote participants know
-#ifdef USE_MPI
-  if (domain_mgr_) {
-    std::vector<CoordinatedEncounter> remote_finalized;
-    domain_mgr_->exchangeFinalizedEncounters(finalized, remote_finalized);
-    // Add remote encounters that involve our local people
-    finalized.insert(finalized.end(),
-                     std::make_move_iterator(remote_finalized.begin()),
-                     std::make_move_iterator(remote_finalized.end()));
-  }
-#endif
-
+  std::vector<CoordinatedEncounter> finalized = std::move(negotiated.hosted);
+  finalized.insert(finalized.end(),
+                   std::make_move_iterator(negotiated.remote.begin()),
+                   std::make_move_iterator(negotiated.remote.end()));
   encounter_agenda_ = encounters::DailyAgenda::build(std::move(finalized));
 }
 

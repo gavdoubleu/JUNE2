@@ -3,13 +3,13 @@
 #include <optional>
 #include <random>
 #include <set>
-#include <unordered_set>
 #include <vector>
 
 #include "coordinated_encounter_types.h"
 #include "core/config.h"
 #include "core/world_state.h"
 #include "encounter_daily_stats.h"
+#include "encounter_exchange.h"
 #include "utils/deterministic_rng.h"
 
 namespace june {
@@ -21,7 +21,34 @@ class CoordinatedEncounterManager {
   CoordinatedEncounterManager(const WorldState& world, const Config& config,
                               int mpi_rank);
 
-  // Main entry point for deciding if individuals want to propose encounters
+  // A day's negotiation as this rank sees it. Across ranks the hosted lists
+  // hold each encounter once; remote ones are copies of encounters other
+  // ranks host that have a participant here.
+  struct NegotiatedDay {
+    std::vector<CoordinatedEncounter> hosted;
+    std::vector<CoordinatedEncounter> remote;
+  };
+
+  // Clears yesterday's state, then proposes, replies and finalises, counting
+  // each step into the daily summary. Collective under MPI: every rank calls
+  // it, and the ranks talk only through exchange.
+  NegotiatedDay negotiateDay(int current_day, int day_type_idx,
+                             EncounterExchange& exchange);
+
+  // Prints the [ENCOUNTER DAILY SUMMARY] on rank 0. Collective under MPI:
+  // every rank calls it.
+  void printDailyEncounterSummary(int day) const;
+
+ private:
+  // Unit tests drive the steps below one at a time.
+  friend struct CoordinatedEncounterManagerTestAccess;
+
+  // --- negotiateDay's steps, in order ---
+
+  // Clears yesterday's commitments and counts.
+  void resetDaily();
+
+  // Appends the proposals of this rank's hosts to out_proposals.
   void generateProposals(int current_day,
                          std::vector<EncounterProposal>& out_proposals,
                          int day_type_idx);
@@ -36,35 +63,14 @@ class CoordinatedEncounterManager {
 
   // Turn the replies to this rank's hosts into encounters: one per
   // (encounter_id, host_id) with at least one acceptance, appended to
-  // out_finalized in (encounter_id, host_id) order. The manager keeps no copy;
-  // the simulator builds the day's agenda from them.
+  // out_finalized in (encounter_id, host_id) order.
   void finalizeEncounters(const std::vector<EncounterReply>& replies,
                           std::vector<CoordinatedEncounter>& out_finalized);
 
-  // Reset daily state
-  void resetDaily();
+  // (host, invitee, slot, type) keys of today's proposals, for the
+  // mutual-proposal check. Defined in the .cpp.
+  struct ProposalSet;
 
-  // Key for mutual-proposal lookup. A proposal (host=A, invitee=B, slot=S,
-  // type=T) is "mutual" iff the reverse (B→A, S, T) is also in the set.
-  // Public so file-local helpers in coordinated_encounter_manager.cpp can
-  // name the type.
-  struct ProposalKey {
-    PersonId host;
-    PersonId invitee;
-    int slot;
-    uint8_t encounter_type_id;
-
-    bool operator==(const ProposalKey& o) const {
-      return host == o.host && invitee == o.invitee && slot == o.slot &&
-             encounter_type_id == o.encounter_type_id;
-    }
-  };
-  struct ProposalKeyHash {
-    size_t operator()(const ProposalKey& k) const;
-  };
-  using ProposalSet = std::unordered_set<ProposalKey, ProposalKeyHash>;
-
- private:
   // Bit s set = slot s of today's day type; kMaxSlotsPerDay bits, checked
   // when the config resolves.
   using SlotMask = uint64_t;
@@ -184,23 +190,6 @@ class CoordinatedEncounterManager {
   // given slot
   bool isScheduleCompatible(const Person& invitee, int slot,
                             const EncounterType& type, int day_type_idx) const;
-
- public:
-  // Count each phase's records into the daily summary.
-  void accumulateProposalStats(
-      const std::vector<EncounterProposal>& proposals) {
-    stats_.countProposals(proposals);
-  }
-  void accumulateReplyStats(const std::vector<EncounterReply>& replies) {
-    stats_.countReplies(replies);
-  }
-  void accumulateFinalizeStats(
-      const std::vector<CoordinatedEncounter>& finalized) {
-    stats_.countFinalized(finalized);
-  }
-  // Prints the [ENCOUNTER DAILY SUMMARY] on rank 0. Collective under MPI:
-  // every rank calls it.
-  void printDailyEncounterSummary(int day) const;
 };
 
 }  // namespace june

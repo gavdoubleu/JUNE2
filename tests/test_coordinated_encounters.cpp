@@ -65,6 +65,32 @@
 
 using namespace june;
 
+// The manager's negotiation steps, one at a time; the simulator only ever
+// calls negotiateDay.
+namespace june {
+struct CoordinatedEncounterManagerTestAccess {
+  static void resetDaily(CoordinatedEncounterManager& cem) { cem.resetDaily(); }
+  static void generateProposals(CoordinatedEncounterManager& cem, int day,
+                                std::vector<EncounterProposal>& out,
+                                int day_type_idx) {
+    cem.generateProposals(day, out, day_type_idx);
+  }
+  static void processProposals(
+      CoordinatedEncounterManager& cem,
+      const std::vector<EncounterProposal>& in_proposals,
+      const std::vector<EncounterProposal>& host_proposals,
+      std::vector<EncounterReply>& out, int day_type_idx) {
+    cem.processProposals(in_proposals, host_proposals, out, day_type_idx);
+  }
+  static void finalizeEncounters(CoordinatedEncounterManager& cem,
+                                 const std::vector<EncounterReply>& replies,
+                                 std::vector<CoordinatedEncounter>& out) {
+    cem.finalizeEncounters(replies, out);
+  }
+};
+}  // namespace june
+using Steps = CoordinatedEncounterManagerTestAccess;
+
 // =============================================================================
 // Test Helper: Builds a fully wired WorldState + Config for encounter tests.
 //
@@ -396,7 +422,7 @@ TEST_CASE(
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   // Every person should propose, and each proposal should be to exactly 1
   // invitee
@@ -433,7 +459,7 @@ TEST_CASE(
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   REQUIRE(proposals.size() > 0);
 
@@ -463,7 +489,7 @@ TEST_CASE(
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   CHECK(proposals.size() == 0);
 }
@@ -482,7 +508,7 @@ TEST_CASE("1d. generateProposals — Dead people are never hosts") {
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   for (const auto& p : proposals) {
     CHECK(p.host_id != 0);
@@ -504,7 +530,7 @@ TEST_CASE("1e. generateProposals — No network partners means no proposals") {
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   CHECK(proposals.size() == 0);
 }
@@ -528,7 +554,7 @@ TEST_CASE(
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   REQUIRE(proposals.size() > 0);
 
@@ -561,7 +587,7 @@ TEST_CASE(
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   CHECK(proposals.size() == 0);
 }
@@ -595,7 +621,8 @@ TEST_CASE(
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  CHECK_THROWS_AS(cem.generateProposals(0, proposals, 0), std::runtime_error);
+  CHECK_THROWS_AS(Steps::generateProposals(cem, 0, proposals, 0),
+                  std::runtime_error);
 }
 
 // =============================================================================
@@ -629,7 +656,7 @@ TEST_CASE(
   // Find what venue_type_id the virtual matrix resolves to
   // We do this indirectly by generating a proposal and inspecting it
   std::vector<EncounterProposal> gen_proposals;
-  cem.generateProposals(0, gen_proposals, 0);
+  Steps::generateProposals(cem, 0, gen_proposals, 0);
 
   // Find a proposal and extract its venue_type_id
   REQUIRE(gen_proposals.size() > 0);
@@ -653,7 +680,7 @@ TEST_CASE(
   good_prop.encounter_type_id = 0;
 
   std::vector<EncounterReply> replies;
-  cem2.processProposals({good_prop}, {good_prop}, replies, 0);
+  Steps::processProposals(cem2, {good_prop}, {good_prop}, replies, 0);
 
   REQUIRE(replies.size() == 1);
   INFO("Reply status: " << replies[0].status);
@@ -690,12 +717,12 @@ TEST_CASE(
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
   INFO("generated proposals: " << proposals.size());
   REQUIRE(proposals.size() > 0);
 
   std::vector<EncounterReply> replies;
-  cem.processProposals(proposals, proposals, replies, 0);
+  Steps::processProposals(cem, proposals, proposals, replies, 0);
   INFO("accepted proposals: " << std::count_if(replies.begin(), replies.end(),
                                                [](const auto& reply) {
                                                  return reply.status ==
@@ -770,7 +797,7 @@ TEST_CASE(
   pub_prop.encounter_type_id = 0;
 
   std::vector<EncounterReply> replies;
-  cem.processProposals({pub_prop}, {pub_prop}, replies, 0);
+  Steps::processProposals(cem, {pub_prop}, {pub_prop}, replies, 0);
 
   REQUIRE(replies.size() == 1);
   CHECK(replies[0].status == ReplyStatus::ACCEPTED);
@@ -783,7 +810,7 @@ TEST_CASE(
   class_prop.venue_type_id = classroom_type_id;
 
   std::vector<EncounterReply> replies2;
-  cem.processProposals({class_prop}, {class_prop}, replies2, 0);
+  Steps::processProposals(cem, {class_prop}, {class_prop}, replies2, 0);
 
   REQUIRE(replies2.size() == 1);
   CHECK(replies2[0].venue_type_id == classroom_type_id);
@@ -820,7 +847,7 @@ TEST_CASE(
   prop.encounter_type_id = 0;
 
   std::vector<EncounterReply> replies;
-  cem.processProposals({prop}, {prop}, replies, 0);
+  Steps::processProposals(cem, {prop}, {prop}, replies, 0);
 
   REQUIRE(replies.size() == 1);
   CHECK(replies[0].status == ReplyStatus::REJECTED_SCHEDULE_CONFLICT);
@@ -876,7 +903,7 @@ TEST_CASE(
   prop.encounter_type_id = 0;
 
   std::vector<EncounterReply> replies;
-  cem.processProposals({prop}, {prop}, replies, 0);
+  Steps::processProposals(cem, {prop}, {prop}, replies, 0);
 
   REQUIRE(replies.size() == 1);
   INFO("Reply: " << replies[0].status
@@ -910,7 +937,7 @@ TEST_CASE("2e. processProposals — Dead invitee produces REJECTED_DEAD") {
   prop.encounter_type_id = 0;
 
   std::vector<EncounterReply> replies;
-  cem.processProposals({prop}, {prop}, replies, 0);
+  Steps::processProposals(cem, {prop}, {prop}, replies, 0);
 
   REQUIRE(replies.size() == 1);
   CHECK(replies[0].status == ReplyStatus::REJECTED_DEAD);
@@ -942,7 +969,7 @@ TEST_CASE(
   prop.encounter_type_id = 0;
 
   std::vector<EncounterReply> replies;
-  cem.processProposals({prop}, {prop}, replies, 0);
+  Steps::processProposals(cem, {prop}, {prop}, replies, 0);
 
   REQUIRE(replies.size() == 1);
   CHECK(replies[0].status == ReplyStatus::REJECTED_NOT_FOUND);
@@ -977,7 +1004,7 @@ TEST_CASE(
   prop.encounter_type_id = 0;
 
   std::vector<EncounterReply> replies;
-  cem.processProposals({prop}, {prop}, replies, 0);
+  Steps::processProposals(cem, {prop}, {prop}, replies, 0);
 
   REQUIRE(replies.size() == 1);
   CHECK(replies[0].status == ReplyStatus::REJECTED_DECLINED);
@@ -1027,7 +1054,7 @@ TEST_CASE(
   SUBCASE("the second def's proposal is accepted") {
     prop.encounter_type_id = types[1].type_id;
     std::vector<EncounterReply> replies;
-    cem.processProposals({prop}, {prop}, replies, 0);
+    Steps::processProposals(cem, {prop}, {prop}, replies, 0);
     REQUIRE(replies.size() == 1);
     CHECK(replies[0].status == ReplyStatus::ACCEPTED);
   }
@@ -1035,7 +1062,7 @@ TEST_CASE(
   SUBCASE("the first def's proposal is declined") {
     prop.encounter_type_id = types[0].type_id;
     std::vector<EncounterReply> replies;
-    cem.processProposals({prop}, {prop}, replies, 0);
+    Steps::processProposals(cem, {prop}, {prop}, replies, 0);
     REQUIRE(replies.size() == 1);
     CHECK(replies[0].status == ReplyStatus::REJECTED_DECLINED);
   }
@@ -1045,7 +1072,7 @@ TEST_CASE(
     prop.encounter_type_id =
         static_cast<uint8_t>(tw.world.getEncounterTypeIndex("disabled"));
     std::vector<EncounterReply> replies;
-    cem.processProposals({prop}, {prop}, replies, 0);
+    Steps::processProposals(cem, {prop}, {prop}, replies, 0);
     REQUIRE(replies.size() == 1);
     CHECK(replies[0].status == ReplyStatus::REJECTED_NO_MATCHING_DEF);
   }
@@ -1083,7 +1110,7 @@ TEST_CASE(
   reply.status = ReplyStatus::ACCEPTED;
 
   std::vector<CoordinatedEncounter> finalized;
-  cem.finalizeEncounters({reply}, finalized);
+  Steps::finalizeEncounters(cem, {reply}, finalized);
 
   REQUIRE(finalized.size() == 1);
   // Host and invitee, sorted by id
@@ -1115,7 +1142,7 @@ TEST_CASE(
   reply.status = ReplyStatus::REJECTED_SCHEDULE_CONFLICT;
 
   std::vector<CoordinatedEncounter> finalized;
-  cem.finalizeEncounters({reply}, finalized);
+  Steps::finalizeEncounters(cem, {reply}, finalized);
 
   CHECK(finalized.size() == 0);
 }
@@ -1150,7 +1177,7 @@ TEST_CASE(
   }
 
   std::vector<CoordinatedEncounter> finalized;
-  cem.finalizeEncounters(replies, finalized);
+  Steps::finalizeEncounters(cem, replies, finalized);
 
   REQUIRE(finalized.size() == 1);
   CHECK(finalized[0].participants == std::vector<PersonId>{0, 1, 2, 3});
@@ -1182,7 +1209,7 @@ TEST_CASE("3d. finalizeEncounters — venue_type_id is preserved from reply") {
   reply.status = ReplyStatus::ACCEPTED;
 
   std::vector<CoordinatedEncounter> finalized;
-  cem.finalizeEncounters({reply}, finalized);
+  Steps::finalizeEncounters(cem, {reply}, finalized);
 
   REQUIRE(finalized.size() == 1);
   CHECK(finalized[0].venue_type_id == 7);
@@ -1221,12 +1248,12 @@ TEST_CASE("4a. Full Pipeline — Physical pair encounter end-to-end") {
 
   // Phase 1: Generate
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
   REQUIRE(proposals.size() > 0);
 
   // Phase 2: Process (on same rank for single-rank test)
   std::vector<EncounterReply> replies;
-  cem.processProposals(proposals, proposals, replies, 0);
+  Steps::processProposals(cem, proposals, proposals, replies, 0);
 
   // Count accepted replies
   int accepted = 0;
@@ -1237,7 +1264,7 @@ TEST_CASE("4a. Full Pipeline — Physical pair encounter end-to-end") {
 
   // Phase 3: Finalize (only accepted ones will produce encounters)
   std::vector<CoordinatedEncounter> finalized;
-  cem.finalizeEncounters(replies, finalized);
+  Steps::finalizeEncounters(cem, replies, finalized);
   REQUIRE(finalized.size() > 0);
 
   // Validate each encounter has exactly 2 participants (pair)
@@ -1266,7 +1293,7 @@ TEST_CASE(
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
   REQUIRE(!proposals.empty());
 
   std::map<std::pair<PersonId, int>, std::set<int>> ids_by_host_slot;
@@ -1285,14 +1312,14 @@ TEST_CASE(
   }
 
   std::vector<EncounterReply> replies;
-  cem.processProposals(proposals, proposals, replies, 0);
+  Steps::processProposals(cem, proposals, proposals, replies, 0);
   std::map<std::pair<PersonId, int>, size_t> accepted;
   for (const auto& r : replies) {
     if (r.status == ReplyStatus::ACCEPTED) accepted[{r.host_id, r.slot}]++;
   }
 
   std::vector<CoordinatedEncounter> finalized;
-  cem.finalizeEncounters(replies, finalized);
+  Steps::finalizeEncounters(cem, replies, finalized);
   REQUIRE(!finalized.empty());
   size_t largest = 0;
   for (const auto& enc : finalized) {
@@ -1330,7 +1357,7 @@ TEST_CASE("4b. Full Pipeline — Virtual pair encounter end-to-end") {
 
   // Phase 1: Generate
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
   REQUIRE(proposals.size() > 0);
 
   // All proposals should have negative venue IDs
@@ -1340,7 +1367,7 @@ TEST_CASE("4b. Full Pipeline — Virtual pair encounter end-to-end") {
 
   // Phase 2: Process
   std::vector<EncounterReply> replies;
-  cem.processProposals(proposals, proposals, replies, 0);
+  Steps::processProposals(cem, proposals, proposals, replies, 0);
 
   int accepted = 0;
   for (const auto& r : replies) {
@@ -1350,7 +1377,7 @@ TEST_CASE("4b. Full Pipeline — Virtual pair encounter end-to-end") {
 
   // Phase 3: Finalize
   std::vector<CoordinatedEncounter> finalized;
-  cem.finalizeEncounters(replies, finalized);
+  Steps::finalizeEncounters(cem, replies, finalized);
   REQUIRE(finalized.size() > 0);
 
   for (const auto& enc : finalized) {
@@ -1384,7 +1411,7 @@ TEST_CASE("5a. Stress — No duplicate virtual venue IDs across proposals") {
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   std::set<VenueId> venue_ids;
   for (const auto& p : proposals) {
@@ -1417,14 +1444,14 @@ TEST_CASE(
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
   REQUIRE(proposals.size() > 0);
 
   std::vector<EncounterReply> replies;
-  cem.processProposals(proposals, proposals, replies, 0);
+  Steps::processProposals(cem, proposals, proposals, replies, 0);
 
   std::vector<CoordinatedEncounter> finalized;
-  cem.finalizeEncounters(replies, finalized);
+  Steps::finalizeEncounters(cem, replies, finalized);
 
   int overcrowded = 0;
   for (const auto& enc : finalized) {
@@ -1440,6 +1467,42 @@ TEST_CASE(
 
   MESSAGE("Finalized " << finalized.size() << " pair encounters, "
                        << overcrowded << " overcrowded");
+}
+
+TEST_CASE(
+    "5b2. negotiateDay over the serial exchange runs the steps by hand, day "
+    "after day") {
+  auto tw = buildEncounterWorld(
+      50, 1, "pub", "friendships", "social_encounters", false, "", {"leisure"},
+      InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 0.3, 1.0);
+  addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
+  resolveEncounters(tw);
+
+  CoordinatedEncounterManager by_hand(tw.world, tw.config, 0);
+  CoordinatedEncounterManager negotiated(tw.world, tw.config, 0);
+  SerialEncounterExchange exchange;
+
+  for (int day = 0; day < 2; ++day) {
+    Steps::resetDaily(by_hand);
+    std::vector<EncounterProposal> proposals;
+    Steps::generateProposals(by_hand, day, proposals, 0);
+    std::vector<EncounterReply> replies;
+    Steps::processProposals(by_hand, proposals, proposals, replies, 0);
+    std::vector<CoordinatedEncounter> expected;
+    Steps::finalizeEncounters(by_hand, replies, expected);
+    REQUIRE_FALSE(expected.empty());
+
+    const auto result = negotiated.negotiateDay(day, 0, exchange);
+    CHECK(result.remote.empty());
+    REQUIRE(result.hosted.size() == expected.size());
+    for (size_t i = 0; i < expected.size(); ++i) {
+      CHECK(result.hosted[i].encounter_id == expected[i].encounter_id);
+      CHECK(result.hosted[i].host_id == expected[i].host_id);
+      CHECK(result.hosted[i].venue_id == expected[i].venue_id);
+      CHECK(result.hosted[i].slot == expected[i].slot);
+      CHECK(result.hosted[i].participants == expected[i].participants);
+    }
+  }
 }
 
 TEST_CASE("5c. Stress — resetDaily prevents venue ID collision across days") {
@@ -1465,16 +1528,16 @@ TEST_CASE("5c. Stress — resetDaily prevents venue ID collision across days") {
 
   // Day 1
   std::vector<EncounterProposal> day1_proposals;
-  cem.generateProposals(0, day1_proposals, 0);
+  Steps::generateProposals(cem, 0, day1_proposals, 0);
   std::set<VenueId> day1_ids;
   for (const auto& p : day1_proposals) day1_ids.insert(p.venue_id);
 
   // Reset for Day 2
-  cem.resetDaily();
+  Steps::resetDaily(cem);
 
   // Day 2
   std::vector<EncounterProposal> day2_proposals;
-  cem.generateProposals(1, day2_proposals, 0);
+  Steps::generateProposals(cem, 1, day2_proposals, 0);
   std::set<VenueId> day2_ids;
   for (const auto& p : day2_proposals) day2_ids.insert(p.venue_id);
 
@@ -1518,13 +1581,13 @@ TEST_CASE(
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   std::vector<EncounterReply> replies;
-  cem.processProposals(proposals, proposals, replies, 0);
+  Steps::processProposals(cem, proposals, proposals, replies, 0);
 
   std::vector<CoordinatedEncounter> finalized;
-  cem.finalizeEncounters(replies, finalized);
+  Steps::finalizeEncounters(cem, replies, finalized);
 
   for (const auto& enc : finalized) {
     INFO("Encounter " << enc.encounter_id << " at venue " << enc.venue_id
@@ -1575,7 +1638,7 @@ TEST_CASE(
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   // Separate physical and virtual proposals
   int physical_count = 0, virtual_count = 0;
@@ -1619,7 +1682,7 @@ TEST_CASE(
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   for (const auto& p : proposals) {
     // Virtual venues must be negative — can never collide with physical ID 5
@@ -1865,11 +1928,11 @@ TEST_CASE(
     resolveEncounters(tw);
     CoordinatedEncounterManager cem(tw.world, tw.config, 0);
     std::vector<EncounterProposal> proposals;
-    cem.generateProposals(0, proposals, 0);
+    Steps::generateProposals(cem, 0, proposals, 0);
     std::vector<EncounterReply> replies;
-    cem.processProposals(proposals, proposals, replies, 0);
+    Steps::processProposals(cem, proposals, proposals, replies, 0);
     std::vector<CoordinatedEncounter> finalized;
-    cem.finalizeEncounters(replies, finalized);
+    Steps::finalizeEncounters(cem, replies, finalized);
 
     size_t injected = 0;
     size_t largest = 0;
@@ -2341,7 +2404,7 @@ TEST_CASE(
   prop.encounter_type_id = 99;  // No encounter def has this encounter type
 
   std::vector<EncounterReply> replies;
-  cem.processProposals({prop}, {prop}, replies, 0);
+  Steps::processProposals(cem, {prop}, {prop}, replies, 0);
 
   REQUIRE(replies.size() == 1);
   CHECK(replies[0].status == ReplyStatus::REJECTED_NO_MATCHING_DEF);
@@ -2379,7 +2442,7 @@ TEST_CASE("6e. A reply is judged by the encounter that sent the proposal") {
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterReply> replies;
-  cem.processProposals({prop}, {prop}, replies, 0);
+  Steps::processProposals(cem, {prop}, {prop}, replies, 0);
 
   REQUIRE(replies.size() == 1);
   CHECK(replies[0].status == ReplyStatus::ACCEPTED);
@@ -2740,11 +2803,11 @@ TEST_CASE("8a. Weekend uses weekend schedule slots") {
   resolveEncounters(tw);
   CoordinatedEncounterManager cem_wd(tw.world, tw.config, 0);
   std::vector<EncounterProposal> weekday_proposals;
-  cem_wd.generateProposals(0, weekday_proposals, 0);
+  Steps::generateProposals(cem_wd, 0, weekday_proposals, 0);
 
   CoordinatedEncounterManager cem_we(tw.world, tw.config, 0);
   std::vector<EncounterProposal> weekend_proposals;
-  cem_we.generateProposals(0, weekend_proposals, 1);
+  Steps::generateProposals(cem_we, 0, weekend_proposals, 1);
 
   INFO("Weekday proposals: " << weekday_proposals.size()
                              << ", Weekend proposals: "
@@ -2776,7 +2839,7 @@ TEST_CASE("8b. Per-type budget caps proposals per person") {
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   // Count proposals per host
   std::map<PersonId, int> proposals_per_host;
@@ -2847,7 +2910,7 @@ TEST_CASE("8c. Priority ordering — higher priority gets slots first") {
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   // Count by encounter type
   int romantic_count = 0, social_count = 0;
@@ -2908,7 +2971,7 @@ TEST_CASE(
   prop2.encounter_type_id = 0;
 
   std::vector<EncounterReply> replies;
-  cem.processProposals({prop1, prop2}, {prop1, prop2}, replies, 0);
+  Steps::processProposals(cem, {prop1, prop2}, {prop1, prop2}, replies, 0);
 
   REQUIRE(replies.size() == 2);
 
@@ -2939,7 +3002,7 @@ TEST_CASE("8e. Budget clamped to available slots") {
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   // Count proposals per host — should be at most 1 (clamped)
   std::map<PersonId, int> proposals_per_host;
@@ -2971,7 +3034,7 @@ TEST_CASE("8f. Budget zero skips encounter type entirely") {
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   CHECK(proposals.size() == 0);
 }
@@ -3019,7 +3082,7 @@ TEST_CASE(
 
   // Generate proposals on a WEEKEND day
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(5, proposals, 1);  // day 5 = weekend
+  Steps::generateProposals(cem, 5, proposals, 1);  // day 5 = weekend
 
   // There should be proposals (people have leisure slots on weekends)
   REQUIRE(proposals.size() > 0);
@@ -3041,8 +3104,8 @@ TEST_CASE(
       resolveEncounters(tw);
       CoordinatedEncounterManager cem2(tw.world, tw.config, 0);
       std::vector<EncounterReply> replies;
-      cem2.processProposals({weekend_morning_prop}, {weekend_morning_prop},
-                            replies, 1);
+      Steps::processProposals(cem2, {weekend_morning_prop},
+                              {weekend_morning_prop}, replies, 1);
       REQUIRE(replies.size() == 1);
       CHECK(replies[0].status == ReplyStatus::ACCEPTED);
       MESSAGE("Weekend morning slot ACCEPTED with is_weekend=true ✓");
@@ -3054,8 +3117,8 @@ TEST_CASE(
       resolveEncounters(tw);
       CoordinatedEncounterManager cem3(tw.world, tw.config, 0);
       std::vector<EncounterReply> replies;
-      cem3.processProposals({weekend_morning_prop}, {weekend_morning_prop},
-                            replies, 0);
+      Steps::processProposals(cem3, {weekend_morning_prop},
+                              {weekend_morning_prop}, replies, 0);
       REQUIRE(replies.size() == 1);
       CHECK(replies[0].status == ReplyStatus::REJECTED_SCHEDULE_CONFLICT);
       MESSAGE(
@@ -3068,7 +3131,7 @@ TEST_CASE(
     resolveEncounters(tw);
     CoordinatedEncounterManager cem2(tw.world, tw.config, 0);
     std::vector<EncounterReply> replies;
-    cem2.processProposals({any_prop}, {any_prop}, replies, 1);
+    Steps::processProposals(cem2, {any_prop}, {any_prop}, replies, 1);
     REQUIRE(replies.size() == 1);
     CHECK(replies[0].status == ReplyStatus::ACCEPTED);
     MESSAGE("Proposal on slot " << any_prop.slot << " ACCEPTED on weekend ✓");
@@ -3100,12 +3163,12 @@ TEST_CASE(
   resolveEncounters(tw);
   CoordinatedEncounterManager cem_wd(tw.world, tw.config, 0);
   std::vector<EncounterProposal> weekday_proposals;
-  cem_wd.generateProposals(0, weekday_proposals, 0);
+  Steps::generateProposals(cem_wd, 0, weekday_proposals, 0);
 
   // Weekend proposals (budget=3, 3 valid slots → all 3 used)
   CoordinatedEncounterManager cem_we(tw.world, tw.config, 0);
   std::vector<EncounterProposal> weekend_proposals;
-  cem_we.generateProposals(5, weekend_proposals, 1);
+  Steps::generateProposals(cem_we, 5, weekend_proposals, 1);
 
   MESSAGE("Weekday proposals: " << weekday_proposals.size()
                                 << ", Weekend proposals: "
@@ -3121,12 +3184,14 @@ TEST_CASE(
   resolveEncounters(tw);
   CoordinatedEncounterManager cem_wd2(tw.world, tw.config, 0);
   std::vector<EncounterReply> wd_replies;
-  cem_wd2.processProposals(weekday_proposals, weekday_proposals, wd_replies, 0);
+  Steps::processProposals(cem_wd2, weekday_proposals, weekday_proposals,
+                          wd_replies, 0);
 
   resolveEncounters(tw);
   CoordinatedEncounterManager cem_we2(tw.world, tw.config, 0);
   std::vector<EncounterReply> we_replies;
-  cem_we2.processProposals(weekend_proposals, weekend_proposals, we_replies, 1);
+  Steps::processProposals(cem_we2, weekend_proposals, weekend_proposals,
+                          we_replies, 1);
 
   int wd_accepted = 0, we_accepted = 0;
   for (const auto& r : wd_replies)
@@ -3179,7 +3244,7 @@ TEST_CASE(
 
   std::vector<EncounterProposal> proposals = {prop};
   std::vector<EncounterReply> replies;
-  cem.processProposals(proposals, proposals, replies, 0);
+  Steps::processProposals(cem, proposals, proposals, replies, 0);
 
   REQUIRE(replies.size() == 1);
   CHECK(replies[0].status == ReplyStatus::REJECTED_NOT_FOUND);
@@ -3218,7 +3283,7 @@ TEST_CASE(
 
   std::vector<EncounterProposal> proposals = {prop};
   std::vector<EncounterReply> replies;
-  cem.processProposals(proposals, proposals, replies, 0);
+  Steps::processProposals(cem, proposals, proposals, replies, 0);
 
   REQUIRE(replies.size() == 1);
   // The reply must preserve host_id so routing can use getPersonRank(host_id)
@@ -3260,7 +3325,7 @@ TEST_CASE(
   // Process local proposal
   std::vector<EncounterProposal> proposals = {prop1};
   std::vector<EncounterReply> replies;
-  cem.processProposals(proposals, proposals, replies, 0);
+  Steps::processProposals(cem, proposals, proposals, replies, 0);
 
   // Simulate a remote reply (accepted) from the "remote" invitee
   EncounterReply remote_reply;
@@ -3278,7 +3343,7 @@ TEST_CASE(
   all_replies.push_back(remote_reply);
 
   std::vector<CoordinatedEncounter> finalized;
-  cem.finalizeEncounters(all_replies, finalized);
+  Steps::finalizeEncounters(cem, all_replies, finalized);
 
   REQUIRE(finalized.size() == 1);
   // Should contain host(0) + local invitee(1) + remote invitee(8888)
@@ -3319,7 +3384,7 @@ TEST_CASE(
 
   std::vector<EncounterProposal> proposals = {prop};
   std::vector<EncounterReply> replies;
-  cem.processProposals(proposals, proposals, replies, 0);
+  Steps::processProposals(cem, proposals, proposals, replies, 0);
 
   REQUIRE(replies.size() == 1);
   CHECK(replies[0].status == ReplyStatus::REJECTED_DEAD);
@@ -3539,7 +3604,7 @@ TEST_CASE("freq_group — a match past row 65535 still sets the rate") {
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
   CHECK_FALSE(proposals.empty());
 }
 
@@ -3574,7 +3639,7 @@ TEST_CASE(
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   // Count proposals per host.
   std::map<PersonId, int> proposals_per_host;
@@ -3606,7 +3671,7 @@ TEST_CASE("freq_group — daily_probability == 0 produces ZERO proposals") {
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   CHECK(proposals.empty());
 }
@@ -3632,9 +3697,9 @@ TEST_CASE(
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> day0, day1;
 
-  cem.generateProposals(/*current_day=*/0, day0, 0);
-  cem.resetDaily();
-  cem.generateProposals(/*current_day=*/1, day1, 0);
+  Steps::generateProposals(cem, /*current_day=*/0, day0, 0);
+  Steps::resetDaily(cem);
+  Steps::generateProposals(cem, /*current_day=*/1, day1, 0);
 
   std::set<PersonId> hosts_day0, hosts_day1;
   for (const auto& p : day0) hosts_day0.insert(p.host_id);
@@ -3687,7 +3752,7 @@ TEST_CASE(
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   // Group slots used by (host, encounter_type) — and assert no host uses
   // the same slot for both types.
@@ -3729,7 +3794,7 @@ TEST_CASE(
   p2.slot = 1;  // different slot
 
   std::vector<EncounterReply> replies;
-  cem.processProposals({p1, p2}, {p1, p2}, replies, 0);
+  Steps::processProposals(cem, {p1, p2}, {p1, p2}, replies, 0);
 
   REQUIRE(replies.size() == 2);
   CHECK(replies[0].status == ReplyStatus::ACCEPTED);
@@ -3756,17 +3821,17 @@ TEST_CASE(
   p.slot = 0;
 
   std::vector<EncounterReply> replies_day0;
-  cem.processProposals({p}, {p}, replies_day0, 0);
+  Steps::processProposals(cem, {p}, {p}, replies_day0, 0);
   REQUIRE(replies_day0.size() == 1);
   CHECK(replies_day0[0].status == ReplyStatus::ACCEPTED);
 
   // New day: resetDaily must clear committed_slots_.
-  cem.resetDaily();
+  Steps::resetDaily(cem);
 
   EncounterProposal p2 = p;
   p2.encounter_id = 2;  // new encounter, same invitee, same slot
   std::vector<EncounterReply> replies_day1;
-  cem.processProposals({p2}, {p2}, replies_day1, 0);
+  Steps::processProposals(cem, {p2}, {p2}, replies_day1, 0);
   REQUIRE(replies_day1.size() == 1);
   CHECK(replies_day1[0].status == ReplyStatus::ACCEPTED);
 }
@@ -3803,7 +3868,7 @@ TEST_CASE(
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
 
   // Each host should generate one "type_a" (gated by freq group) AND one
   // "type_b" (gated by proposal_probability). Host-proposal count per host
@@ -4022,7 +4087,7 @@ std::set<PersonId> hostsOnDay(const EncounterTestWorld& tw, int day,
                               int day_type_idx) {
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(day, proposals, day_type_idx);
+  Steps::generateProposals(cem, day, proposals, day_type_idx);
   std::set<PersonId> hosts;
   for (const auto& p : proposals) hosts.insert(p.host_id);
   return hosts;
@@ -4126,7 +4191,7 @@ TEST_CASE("10e. budget-only group: one shared budget, no group roll") {
     resolveEncounters(tw);
     CoordinatedEncounterManager cem(tw.world, tw.config, 0);
     std::vector<EncounterProposal> proposals;
-    cem.generateProposals(0, proposals, 0);
+    Steps::generateProposals(cem, 0, proposals, 0);
     std::map<PersonId, int> per_host;
     for (const auto& p : proposals) per_host[p.host_id]++;
     CHECK(per_host.size() == 4);
@@ -4146,7 +4211,7 @@ TEST_CASE("10e. budget-only group: one shared budget, no group roll") {
     resolveEncounters(tw);
     CoordinatedEncounterManager cem(tw.world, tw.config, 0);
     std::vector<EncounterProposal> proposals;
-    cem.generateProposals(0, proposals, 0);
+    Steps::generateProposals(cem, 0, proposals, 0);
     REQUIRE(proposals.size() == 4);
     for (const auto& p : proposals) {
       CHECK(p.encounter_type_id ==
@@ -4294,7 +4359,7 @@ TEST_CASE("Invitee-only activity - lets the invitee accept") {
   prop.encounter_type_id = 0;
 
   std::vector<EncounterReply> replies;
-  cem.processProposals({prop}, {prop}, replies, 0);
+  Steps::processProposals(cem, {prop}, {prop}, replies, 0);
   REQUIRE(replies.size() == 1);
   CHECK(replies[0].status == ReplyStatus::ACCEPTED);
 }
@@ -4307,7 +4372,7 @@ TEST_CASE("Invitee-only activity - does not let anyone propose") {
   resolveEncounters(tw);
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
   CHECK(proposals.empty());
 
   SUBCASE("whereas coordinated-only does") {
@@ -4318,7 +4383,7 @@ TEST_CASE("Invitee-only activity - does not let anyone propose") {
     resolveEncounters(open);
     CoordinatedEncounterManager open_cem(open.world, open.config, 0);
     std::vector<EncounterProposal> open_proposals;
-    open_cem.generateProposals(0, open_proposals, 0);
+    Steps::generateProposals(open_cem, 0, open_proposals, 0);
     CHECK_FALSE(open_proposals.empty());
   }
 }
@@ -4361,7 +4426,7 @@ TEST_CASE("11a. someone still visiting neither proposes nor accepts") {
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   std::vector<EncounterProposal> proposals;
-  cem.generateProposals(0, proposals, 0);
+  Steps::generateProposals(cem, 0, proposals, 0);
   for (const auto& p : proposals) {
     if (p.host_id == 1) CHECK(p.slot != 0);
   }
@@ -4376,8 +4441,8 @@ TEST_CASE("11a. someone still visiting neither proposes nor accepts") {
   prop.encounter_type_id =
       tw.config.coordinated_encounters.plan().types()[0].type_id;
   std::vector<EncounterReply> replies;
-  cem.resetDaily();
-  cem.processProposals({prop}, {prop}, replies, 0);
+  Steps::resetDaily(cem);
+  Steps::processProposals(cem, {prop}, {prop}, replies, 0);
   REQUIRE(replies.size() == 1);
   CHECK(replies[0].status == ReplyStatus::REJECTED_ALREADY_COMMITTED);
 }
@@ -4401,7 +4466,7 @@ TEST_CASE("11b. accepting a visit takes the later slots it covers") {
   late.slot = 1;
 
   std::vector<EncounterReply> replies;
-  cem.processProposals({early, late}, {early, late}, replies, 0);
+  Steps::processProposals(cem, {early, late}, {early, late}, replies, 0);
   REQUIRE(replies.size() == 2);
   CHECK(replies[0].status == ReplyStatus::ACCEPTED);
   CHECK(replies[1].status == ReplyStatus::REJECTED_ALREADY_COMMITTED);
@@ -4429,7 +4494,7 @@ TEST_CASE("11c. a visit after the current one ends is blocked in full") {
   night.slot = 2;
 
   std::vector<EncounterReply> replies;
-  cem.processProposals({late, night}, {late, night}, replies, 0);
+  Steps::processProposals(cem, {late, night}, {late, night}, replies, 0);
   REQUIRE(replies.size() == 2);
   CHECK(replies[0].status == ReplyStatus::ACCEPTED);
   CHECK(replies[1].status == ReplyStatus::REJECTED_ALREADY_COMMITTED);
