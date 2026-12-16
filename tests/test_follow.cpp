@@ -870,10 +870,15 @@ static void loadWithInviteDistribution(const std::string& distribution) {
                                 "      proposal_probability: 0.5\n"
                                 "      invite_distribution: " +
                                     distribution + "\n");
-  ConfigLoader::loadCoordinatedEncounters(path.string());
+  auto config = ConfigLoader::loadCoordinatedEncounters(path.string());
+  // Switched off, resolve runs only the checks that need no world.
+  config.enabled = false;
+  WorldState world;
+  ContactMatrixConfig matrices;
+  config.resolve(world, matrices, ScheduleConfig{});
 }
 
-TEST_CASE("invite distribution parameters are checked when the file loads") {
+TEST_CASE("invite distribution parameters are checked when encounters resolve") {
   CHECK_NOTHROW(loadWithInviteDistribution("{type: poisson, mean: 1.5}"));
   CHECK_NOTHROW(loadWithInviteDistribution("{type: binomial, p: 1.0}"));
   CHECK_NOTHROW(loadWithInviteDistribution("{type: fixed, count: 0}"));

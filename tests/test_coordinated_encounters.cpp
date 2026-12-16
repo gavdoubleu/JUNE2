@@ -3355,21 +3355,63 @@ TEST_CASE("freq_group — naming an undeclared group is a config error") {
   }
 }
 
+// A def built in code skips the loader, so resolve holds it to the same rules,
+// switched on or off.
+TEST_CASE("A def built in code meets the same rules as a loaded one") {
+  auto tw = buildEncounterWorld(
+      4, 1, "pub", "friendships", "social", false, "", {"leisure"},
+      InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
+  auto& ce = tw.config.coordinated_encounters;
+  auto& def = ce.encounters[0];
+  auto refuses = [&](const char* fragment) {
+    for (bool enabled : {true, false}) {
+      INFO("enabled=" << enabled);
+      ce.enabled = enabled;
+      CHECK_THROWS_WITH_AS(tw.config.resolve(tw.world),
+                           doctest::Contains(fragment), std::runtime_error);
+    }
+  };
+
+  SUBCASE("no rate source") {
+    def.proposal_probability.reset();
+    refuses("missing rate source");
+  }
+  SUBCASE("two rate sources") {
+    def.rate_from_participation = true;
+    refuses("more than one rate source");
+  }
+  SUBCASE("participation with two triggers") {
+    def.proposal_probability.reset();
+    def.rate_from_participation = true;
+    def.trigger_slots = {"leisure", "residence"};
+    refuses("exactly one trigger_slots entry");
+  }
+  SUBCASE("an out-of-range daily_max_distribution") {
+    def.daily_max_distribution.count = -1;
+    refuses("count must be 0 or more");
+  }
+  SUBCASE("an out-of-range invite_distribution") {
+    def.invite_distribution = {DistributionType::BINOMIAL, 1.0, 1.5, 1};
+    refuses("p must be in [0, 1]");
+  }
+}
+
 TEST_CASE("Encounter type ids — one def owns each, enabled or not") {
   auto tw = buildEncounterWorld(
       4, 1, "pub", "friendships", "social", false, "", {"leisure"},
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   auto& ce = tw.config.coordinated_encounters;
 
-  SUBCASE("two defs with one name share a type id: refused, naming it") {
+  SUBCASE("two defs with one name: refused, naming it") {
     ce.encounters.push_back(ce.encounters[0]);
     try {
       tw.config.resolve(tw.world);
-      FAIL("resolve accepted two defs sharing a type id");
+      FAIL("resolve accepted two defs sharing a name");
     } catch (const std::runtime_error& error) {
       const std::string message = error.what();
       CHECK(message.find("'social'") != std::string::npos);
-      CHECK(message.find("names must be unique") != std::string::npos);
+      CHECK(message.find("duplicate coordinated encounter name") !=
+            std::string::npos);
     }
   }
   SUBCASE("a disabled def still owns its type id") {
@@ -3410,6 +3452,7 @@ TEST_CASE("freq_group — a match past row 65535 still sets the rate") {
       /*proposal_prob=*/1.0, /*acceptance_prob=*/1.0);
   addScheduleToAll(tw, "open", {{"all_day", {"leisure", "residence"}}});
   tw.config.coordinated_encounters.encounters[0].frequency_group = "G";
+  tw.config.coordinated_encounters.encounters[0].proposal_probability.reset();
   installFrequencyGroup(tw, "G", /*daily_p=*/1.0);
 
   SelectionCriterion nobody;
@@ -3449,6 +3492,7 @@ TEST_CASE(
 
   auto& enc_a = tw.config.coordinated_encounters.encounters[0];
   enc_a.frequency_group = "G";
+  enc_a.proposal_probability.reset();
 
   CoordinatedEncounterDef enc_b = enc_a;
   enc_b.name = "type_b";
@@ -3473,12 +3517,10 @@ TEST_CASE(
   }
 }
 
-TEST_CASE(
-    "freq_group — daily_probability == 0 produces ZERO proposals even with "
-    "proposal_probability=1.0") {
-  // When a person is in a frequency_group, the scalar proposal_probability
-  // is IGNORED — the group's daily rate is authoritative. daily_p=0 means
-  // budget-miss for everyone, so no proposals of any type in that group.
+TEST_CASE("freq_group — daily_probability == 0 produces ZERO proposals") {
+  // The csv group's daily rate is the encounter's rate source. daily_p=0
+  // means budget-miss for everyone, so no proposals of any type in that
+  // group.
   auto tw = buildEncounterWorld(
       4, 1, "pub", "friendships", "type_a", false, "", {"leisure"},
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1},
@@ -3487,6 +3529,7 @@ TEST_CASE(
 
   auto& enc_a = tw.config.coordinated_encounters.encounters[0];
   enc_a.frequency_group = "G";
+  enc_a.proposal_probability.reset();
   installFrequencyGroup(tw, "G", /*daily_p=*/0.0);
   tw.config.resolve(tw.world);
 
@@ -3510,6 +3553,7 @@ TEST_CASE(
 
   auto& enc_a = tw.config.coordinated_encounters.encounters[0];
   enc_a.frequency_group = "G";
+  enc_a.proposal_probability.reset();
   installFrequencyGroup(tw, "G", /*daily_p=*/1.0);
   tw.config.resolve(tw.world);
 
@@ -3670,6 +3714,7 @@ TEST_CASE(
   tw.world.encounter_type_names.push_back("type_b");
   auto& enc_a = tw.config.coordinated_encounters.encounters[0];
   enc_a.frequency_group = "G";
+  enc_a.proposal_probability.reset();
 
   CoordinatedEncounterDef enc_b = enc_a;
   enc_b.name = "type_b";
@@ -3895,7 +3940,7 @@ EncounterTestWorld buildParticipationWorld(int num_people) {
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1},
       /*proposal_prob=*/1.0, /*acceptance_prob=*/1.0);
   auto& def = tw.config.coordinated_encounters.encounters[0];
-  def.proposal_probability = 0.0;
+  def.proposal_probability.reset();
   def.rate_from_participation = true;
   tw.config.resolve(tw.world);
   return tw;
@@ -4382,21 +4427,30 @@ TEST_CASE("An empty daily agenda has no encounters in any slot") {
 }
 
 // A host's slots are tracked in a 64-bit mask. A longer day must stop the run
-// at startup, on every rank, not when some host first proposes on it.
+// when the config resolves, on every rank, not when some host first proposes
+// on it.
 TEST_CASE("Coordinated encounters - refuse a day longer than 64 slots") {
   auto tw = buildEncounterWorld(
       2, 1, "pub", "friendships", "social_encounters", false, "", {"leisure"},
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   ScheduleType sched = makeLeisureSchedule("long_day", 64, 1.0, 1.0);
-  tw.config.schedule.schedule_types = {sched};
-  CHECK_NOTHROW(CoordinatedEncounterManager(tw.world, tw.config, 0));
+  auto& ce = tw.config.coordinated_encounters;
+  ScheduleConfig schedule;
+  schedule.schedule_types = {sched};
+  CHECK_NOTHROW(ce.resolve(tw.world, tw.config.contact_matrices, schedule));
 
   sched.slots_by_day_type["rest_day"].push_back(
       sched.slots_by_day_type["rest_day"].front());
-  tw.config.schedule.schedule_types = {sched};
-  CHECK_THROWS_WITH_AS(CoordinatedEncounterManager(tw.world, tw.config, 0),
-                       doctest::Contains("65 slots on day type 'rest_day'"),
-                       std::runtime_error);
+  schedule.schedule_types = {sched};
+  CHECK_THROWS_WITH_AS(
+      ce.resolve(tw.world, tw.config.contact_matrices, schedule),
+      doctest::Contains("65 slots on day type 'rest_day'"),
+      std::runtime_error);
+
+  SUBCASE("no encounter runs, so the long day is fine") {
+    ce.encounters[0].enabled = false;
+    CHECK_NOTHROW(ce.resolve(tw.world, tw.config.contact_matrices, schedule));
+  }
 }
 
 // The daily summary counts each record under its encounter type id. A def is

@@ -785,7 +785,7 @@ TEST_CASE("ConfigLoader - Optional Files Handling") {
                     std::runtime_error);
   }
 
-  SUBCASE("duplicate coordinated encounter names throw instead of aliasing") {
+  SUBCASE("duplicate coordinated encounter names are refused on resolve") {
     // The name keys encounter_type_id, which an invitee uses to find the def
     // a proposal came from. Two defs sharing a name would share an id.
     const std::string encounter_body =
@@ -803,9 +803,13 @@ TEST_CASE("ConfigLoader - Optional Files Handling") {
                               encounter_body + "    - name: chat\n" +
                               encounter_body);
 
+    auto config =
+        ConfigLoader::loadCoordinatedEncounters(duplicate_file.string());
+    WorldState world;
+    ContactMatrixConfig matrices;
     bool threw = false;
     try {
-      ConfigLoader::loadCoordinatedEncounters(duplicate_file.string());
+      config.resolve(world, matrices, ScheduleConfig{});
     } catch (const std::runtime_error& error) {
       threw = true;
       CHECK(std::string(error.what()).find("'chat'") != std::string::npos);
@@ -1521,9 +1525,17 @@ constexpr const char* kBudgetOnlyGroup =
 
 TEST_CASE("rate_source: participation and budget-only frequency groups load") {
   ScopedTestFiles files("june_ce_rate_source");
+  // Load, then run the checks that need no world: switched off, resolve does
+  // only those.
   auto load = [&](const std::string& yaml) {
-    return ConfigLoader::loadCoordinatedEncounters(
+    auto config = ConfigLoader::loadCoordinatedEncounters(
         files.write("ce.yaml", yaml).string());
+    auto checked = config;
+    checked.enabled = false;
+    WorldState world;
+    ContactMatrixConfig matrices;
+    checked.resolve(world, matrices, ScheduleConfig{});
+    return config;
   };
 
   SUBCASE("participation alone") {

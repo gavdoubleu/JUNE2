@@ -80,6 +80,7 @@ struct VisitRig {
     visit.trigger_slots = {"visit"};
     visit.allowed_venues = {"home"};
     visit.hop_schedule = "trip";
+    visit.proposal_probability = 0.0;
     CoordinatedEncounterDef plain = visit;
     plain.name = "plain";
     plain.hop_schedule = "";

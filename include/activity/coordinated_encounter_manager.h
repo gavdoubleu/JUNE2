@@ -63,10 +63,10 @@ class CoordinatedEncounterManager {
   using ProposalSet = std::unordered_set<ProposalKey, ProposalKeyHash>;
 
  private:
-  // Bit s set = slot s of today's day type. Generation refuses a schedule
-  // with more than kMaxSlotsPerDay slots in a day.
+  // Bit s set = slot s of today's day type; kMaxSlotsPerDay bits, checked
+  // when the config resolves.
   using SlotMask = uint64_t;
-  static constexpr int kMaxSlotsPerDay = 64;
+  static_assert(kMaxSlotsPerDay == 64, "SlotMask holds one day's slots");
 
   // One frequency group, resolved once. Index = position of the name in
   // sorted order, the order the daily summary prints them in.
