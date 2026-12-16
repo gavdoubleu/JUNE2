@@ -99,7 +99,7 @@ std::vector<InjectedEncounter> goingAhead(
     const WorldState& world, const GlobalEligibleIds& remote);
 
 // Per-encounter, compute the local participants who survive the alive +
-// policy-block checks. Encounters not scheduled for this slot are skipped.
+// policy-block checks. daily_encounters is one slot's agenda.
 // Someone on a visit hop is away visiting, so is never eligible.
 // Each returned entry points back at its source encounter via .encounter_idx.
 //
@@ -111,8 +111,8 @@ std::vector<InjectedEncounter> goingAhead(
 // to the policy, only the type, because nothing is pinned.
 //
 // Trigger activities and min_attendees come from the plan's type owning the
-// encounter's type id (EncounterPlan::find); an encounter with no owner is
-// checked against no trigger and needs kDefaultMinAttendees.
+// encounter's type id (EncounterPlan::find); an encounter with no owner is a
+// broken setup and throws.
 //
 // A virtual encounter is at no Venue at all, so its Slot Venue Type is absent
 // rather than enc.venue_type_id. The type carries no virtual/physical flag:
@@ -123,9 +123,8 @@ std::vector<InjectedEncounter> goingAhead(
 // instance, not a config flag reached through a lookup that can miss.
 std::vector<EncounterEligibility> computeLocalEligibility(
     const std::vector<CoordinatedEncounter>& daily_encounters,
-    int time_slot_index, double current_simulation_time,
-    const EncounterPlan& plan, const WorldState& world,
-    const std::vector<PersonLocation>& locations,
+    double current_simulation_time, const EncounterPlan& plan,
+    const WorldState& world, const std::vector<PersonLocation>& locations,
     PolicyManager* policy_manager);
 
 }  // namespace encounters

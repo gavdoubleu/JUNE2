@@ -382,6 +382,31 @@ TEST_CASE("a follow rule resolves with coordinated encounters switched off") {
   CHECK(config.follows.rules[0].pool_venue_type_ids == std::vector<int>{0});
 }
 
+TEST_CASE("a follow's encounter_type may name an encounter that is off") {
+  // The tag names a config encounter. With encounters switched off its name
+  // still enters the registry, so the tag is that encounter's id, not 255.
+  WorldState world = buildHouseholds({{40.f, 3.f}});
+  Config config;
+  REQUIRE_FALSE(config.coordinated_encounters.enabled);
+  CoordinatedEncounterDef def;
+  def.name = "visits";
+  def.proposal_probability = 0.1;
+  config.coordinated_encounters.encounters.push_back(def);
+  FollowConfig rule = criteriaRule(5, 18);
+  rule.encounter_type = "visits";
+  config.follows.rules.push_back(rule);
+  config.resolve(world);
+  CHECK(config.follows.rules[0].encounter_type_id ==
+        world.getEncounterTypeIndex("visits"));
+}
+
+TEST_CASE("a follow's encounter_type naming no encounter type is rejected") {
+  WorldState world = buildHouseholds({{40.f, 3.f}});
+  FollowConfig rule = criteriaRule(5, 18);
+  rule.encounter_type = "nonesuch";
+  CHECK(resolveError(world, rule).find("'nonesuch'") != std::string::npos);
+}
+
 TEST_CASE("a criterion this world cannot answer is rejected at resolve") {
   // Each of these would evaluate false for every person, so the rule would
   // quietly bind nobody. Resolve has to throw, and name what it choked on.

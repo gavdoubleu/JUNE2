@@ -1,6 +1,8 @@
 #include "simulation/encounters/eligibility.h"
 
 #include <algorithm>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 #ifdef USE_MPI
@@ -100,16 +102,20 @@ std::vector<InjectedEncounter> goingAhead(
 
 std::vector<EncounterEligibility> computeLocalEligibility(
     const std::vector<CoordinatedEncounter>& daily_encounters,
-    int time_slot_index, double current_simulation_time,
-    const EncounterPlan& plan, const WorldState& world,
-    const std::vector<PersonLocation>& locations,
+    double current_simulation_time, const EncounterPlan& plan,
+    const WorldState& world, const std::vector<PersonLocation>& locations,
     PolicyManager* policy_manager) {
   std::vector<EncounterEligibility> slot_encounters;
   for (int ei = 0; ei < static_cast<int>(daily_encounters.size()); ++ei) {
     const auto& enc = daily_encounters[ei];
-    if (enc.slot != time_slot_index) continue;
-
+    // Every rank builds the same plan, so every encounter has an owning type.
     const EncounterType* type = plan.find(enc.encounter_type_id);
+    if (!type)
+      throw std::logic_error(
+          "coordinated encounters: encounter " +
+          std::to_string(enc.encounter_id) + " has encounter_type_id " +
+          std::to_string(static_cast<int>(enc.encounter_type_id)) +
+          ", which no switched-on encounter owns");
 
     // A virtual encounter occupies no Venue, so it never passes a venue gate.
     // Reading enc.venue_type_id for one would take a contact-matrix id for a
@@ -134,7 +140,7 @@ std::vector<EncounterEligibility> computeLocalEligibility(
       if (onVisit(plan, person)) continue;
 
       bool policy_blocked = false;
-      if (policy_manager && type) {
+      if (policy_manager) {
         for (int16_t trigger_act_idx : type->trigger_activity_indices) {
           if (policy_manager->suppressesParticipation(
                   person, trigger_act_idx, slot_venue_type,
@@ -147,13 +153,11 @@ std::vector<EncounterEligibility> computeLocalEligibility(
       if (!policy_blocked) eligible_indices.push_back(array_idx);
     }
 
-    const int min_required = type ? type->min_attendees : kDefaultMinAttendees;
-
     EncounterEligibility ee;
     ee.encounter_idx = ei;
     ee.eligible_indices = std::move(eligible_indices);
     ee.local_eligible = static_cast<int>(ee.eligible_indices.size());
-    ee.min_required = min_required;
+    ee.min_required = type->min_attendees;
     slot_encounters.push_back(std::move(ee));
   }
   return slot_encounters;

@@ -1067,14 +1067,13 @@ TEST_CASE(
     CHECK(replies[0].status == ReplyStatus::REJECTED_DECLINED);
   }
 
-  SUBCASE("a disabled def's proposal matches no def") {
+  SUBCASE("a disabled def's proposal is a broken setup") {
     REQUIRE(types.size() == 2);  // the disabled def has no type
     prop.encounter_type_id =
         static_cast<uint8_t>(tw.world.getEncounterTypeIndex("disabled"));
     std::vector<EncounterReply> replies;
-    Steps::processProposals(cem, {prop}, {prop}, replies, 0);
-    REQUIRE(replies.size() == 1);
-    CHECK(replies[0].status == ReplyStatus::REJECTED_NO_MATCHING_DEF);
+    CHECK_THROWS_AS(Steps::processProposals(cem, {prop}, {prop}, replies, 0),
+                    std::logic_error);
   }
 }
 
@@ -1744,14 +1743,19 @@ static std::set<PersonId> simulateEncounterInjection(
     const Config& config, PolicyManager* policy_manager, double current_time) {
   std::set<PersonId> injected;
 
+  // The production agenda is already split by slot.
+  std::vector<CoordinatedEncounter> slot_agenda;
+  for (const auto& enc : encounters)
+    if (enc.slot == time_slot) slot_agenda.push_back(enc);
+
   // Pass 1: the real production eligibility computation.
   auto slot_encounters = june::encounters::computeLocalEligibility(
-      encounters, time_slot, current_time, config.coordinated_encounters.plan(),
-      world, locations, policy_manager);
+      slot_agenda, current_time, config.coordinated_encounters.plan(), world,
+      locations, policy_manager);
 
   // Pass 2: inject the encounters that met their threshold.
   for (const auto& eligibility : slot_encounters) {
-    const auto& enc = encounters[eligibility.encounter_idx];
+    const auto& enc = slot_agenda[eligibility.encounter_idx];
     if (eligibility.local_eligible < eligibility.min_required) continue;
     for (size_t array_idx : eligibility.eligible_indices) {
       locations[array_idx].venue_id = enc.venue_id;
@@ -2369,7 +2373,7 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "6d. Regression — Unmatched encounter_type_id is explicitly rejected, "
+    "6d. Regression — Unmatched encounter_type_id throws, "
     "not silently accepted [Bug #5 Fix]") {
   /**
    * BUG: processProposals would silently accept proposals that did not
@@ -2378,8 +2382,8 @@ TEST_CASE(
    * the fallback path set schedule_allows = true and the proposal
    * was accepted with probability 1.0.
    *
-   * FIX: processProposals now rejects proposals with no matching
-   * encounter definition via REJECTED_NO_MATCHING_DEF.
+   * FIX: a proposal with no matching encounter definition is a broken
+   * setup, so processProposals throws.
    */
   auto tw = buildEncounterWorld(
       2, 0, "pub", "friendships", "romantic_encounters", true,
@@ -2404,10 +2408,8 @@ TEST_CASE(
   prop.encounter_type_id = 99;  // No encounter def has this encounter type
 
   std::vector<EncounterReply> replies;
-  Steps::processProposals(cem, {prop}, {prop}, replies, 0);
-
-  REQUIRE(replies.size() == 1);
-  CHECK(replies[0].status == ReplyStatus::REJECTED_NO_MATCHING_DEF);
+  CHECK_THROWS_AS(Steps::processProposals(cem, {prop}, {prop}, replies, 0),
+                  std::logic_error);
 }
 
 TEST_CASE("6e. A reply is judged by the encounter that sent the proposal") {
@@ -2748,8 +2750,8 @@ TEST_CASE("7m. Eligibility latches no compliance decision") {
 
   auto locations = initLocations(tw.world);
   auto slot_encounters = june::encounters::computeLocalEligibility(
-      {enc}, 0, 5.0, tw.config.coordinated_encounters.plan(), tw.world,
-      locations, &pm);
+      {enc}, 5.0, tw.config.coordinated_encounters.plan(), tw.world, locations,
+      &pm);
 
   REQUIRE(slot_encounters.size() == 1);
   std::set<size_t> eligible(slot_encounters[0].eligible_indices.begin(),
@@ -3980,7 +3982,7 @@ TEST_CASE("9c. Eligibility reads the instance, not the def") {
 
   auto locations = initLocations(tw.world);
   auto slot_encounters = june::encounters::computeLocalEligibility(
-      {enc}, 0, 5.0, plan, tw.world, locations, &pm);
+      {enc}, 5.0, plan, tw.world, locations, &pm);
 
   REQUIRE(slot_encounters.size() == 1);
   CHECK(slot_encounters[0].local_eligible == 2);
@@ -4019,7 +4021,7 @@ TEST_CASE("9d. A virtual encounter carrying an unresolvable type never gates") {
   auto locations = initLocations(tw.world);
   std::vector<june::encounters::EncounterEligibility> slot_encounters;
   REQUIRE_NOTHROW(slot_encounters = june::encounters::computeLocalEligibility(
-                      {enc}, 0, 5.0, plan, tw.world, locations, &pm));
+                      {enc}, 5.0, plan, tw.world, locations, &pm));
   REQUIRE(slot_encounters.size() == 1);
   CHECK(slot_encounters[0].local_eligible == 2);
 }

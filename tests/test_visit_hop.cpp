@@ -179,9 +179,8 @@ TEST_CASE("Visit hop - someone mid-visit is not eligible for encounters") {
   rig.world.people[1].schedule_hop =
       ScheduleHop::begin(VisitRig::kTrip, VisitRig::kOwn);
   const auto slot = encounters::computeLocalEligibility(
-      {rig.encounter("plain")}, 0, 0.0,
-      rig.config.coordinated_encounters.plan(), rig.world, rig.locations(),
-      nullptr);
+      {rig.encounter("plain")}, 0.0, rig.config.coordinated_encounters.plan(),
+      rig.world, rig.locations(), nullptr);
   REQUIRE(slot.size() == 1);
   CHECK(slot[0].eligible_indices == std::vector<size_t>{0});
 
@@ -189,9 +188,8 @@ TEST_CASE("Visit hop - someone mid-visit is not eligible for encounters") {
     rig.world.people[1].schedule_hop =
         ScheduleHop::begin(VisitRig::kTravel, VisitRig::kOwn);
     const auto again = encounters::computeLocalEligibility(
-        {rig.encounter("plain")}, 0, 0.0,
-        rig.config.coordinated_encounters.plan(), rig.world, rig.locations(),
-        nullptr);
+        {rig.encounter("plain")}, 0.0, rig.config.coordinated_encounters.plan(),
+        rig.world, rig.locations(), nullptr);
     REQUIRE(again.size() == 1);
     CHECK(again[0].eligible_indices == std::vector<size_t>{0, 1});
   }

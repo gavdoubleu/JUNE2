@@ -55,8 +55,6 @@ EncounterDailyStats::TypeField replyField(ReplyStatus status) {
       return S::kRejectedDead;
     case ReplyStatus::REJECTED_ALREADY_COMMITTED:
       return S::kRejectedCommitted;
-    case ReplyStatus::REJECTED_NO_MATCHING_DEF:
-      return S::kRejectedNoDef;
     case ReplyStatus::REJECTED_SCHEDULE_CONFLICT:
       return S::kRejectedSchedule;
     case ReplyStatus::REJECTED_DECLINED:
@@ -100,8 +98,6 @@ void printTypeBlock(const EncounterType& type,
     out << "        Rej(not_found): " << c[S::kRejectedNotFound] << std::endl;
   if (c[S::kRejectedDead] > 0)
     out << "        Rej(dead):      " << c[S::kRejectedDead] << std::endl;
-  if (c[S::kRejectedNoDef] > 0)
-    out << "        Rej(no_def):    " << c[S::kRejectedNoDef] << std::endl;
   out << "        Finalized:  " << c[S::kFinalized] << " encounters, "
       << c[S::kParticipants] << " participants" << std::endl;
 }

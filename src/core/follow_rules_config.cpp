@@ -43,8 +43,12 @@ void FollowRulesConfig::resolve(WorldState& world) {
       }
     }
     if (!follow.encounter_type.empty()) {
-      int e = world.getEncounterTypeIndex(follow.encounter_type);
-      if (e >= 0) follow.encounter_type_id = static_cast<uint8_t>(e);
+      const int e = world.getEncounterTypeIndex(follow.encounter_type);
+      if (e < 0 || e >= kDefaultEncounterTypeId)
+        throw std::runtime_error(where + ": encounter_type '" +
+                                 follow.encounter_type +
+                                 "' is not an encounter type in this world");
+      follow.encounter_type_id = static_cast<uint8_t>(e);
     }
 
     // Criteria establishment resolves both criteria lists against the world. An

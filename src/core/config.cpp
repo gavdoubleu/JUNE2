@@ -1718,10 +1718,11 @@ void Config::resolve(WorldState& world) {
   activity_preferences.resolve(world);
   vaccination.resolve(world);
   contact_matrices.resolve(world);
-  // Follows before encounters: a follow rule's encounter_type is looked up in
-  // world.encounter_type_names before encounter resolve appends to it.
-  follows.resolve(world);
+  // Encounters before follows: a follow rule's encounter_type may name an
+  // encounter, which is only in world.encounter_type_names once encounter
+  // resolve has added it.
   coordinated_encounters.resolve(world, contact_matrices, schedule);
+  follows.resolve(world);
   performance.resolve(world);
 }
 

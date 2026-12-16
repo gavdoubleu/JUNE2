@@ -225,17 +225,19 @@ int CoordinatedEncounterManager::visitSlotsLeft(const Person& person) const {
 bool CoordinatedEncounterManager::rollParticipationRate(
     const Person& person, const EncounterType& type, int current_day,
     int day_type_idx) const {
-  // Valid slots were found, so the schedule and its day type exist.
+  // Valid slots were found, so the schedule and its day type exist, and
+  // resolve checked a Participation type has exactly one trigger. A rate table
+  // missing either is a broken setup, not a zero rate.
   const auto& rates =
       person.cached_schedule_type_->participation_by_day_type_id;
-  double rate = 0.0;
-  if (day_type_idx >= 0 && day_type_idx < static_cast<int>(rates.size())) {
-    const auto& by_activity = rates[day_type_idx];
-    // resolve checked a Participation type has exactly one trigger.
-    const int act_idx = type.trigger_activity_indices.front();
-    if (act_idx >= 0 && act_idx < static_cast<int>(by_activity.size()))
-      rate = by_activity[act_idx];
-  }
+  const int act_idx = type.trigger_activity_indices.front();
+  if (day_type_idx < 0 || day_type_idx >= static_cast<int>(rates.size()) ||
+      act_idx < 0 || act_idx >= static_cast<int>(rates[day_type_idx].size()))
+    throw std::logic_error("coordinated encounters: schedule '" +
+                           person.cached_schedule_type_->name +
+                           "' has no participation rate for '" + type.name +
+                           "' on day type " + std::to_string(day_type_idx));
+  const double rate = rates[day_type_idx][act_idx];
   // Own name-keyed stream: independent of def order and of the
   // per-encounter stream the slot loop draws from.
   SplitMix64 participation_gen(mix_seed(config_.simulation.random_seed,
@@ -405,9 +407,10 @@ void CoordinatedEncounterManager::emitProposals(
 bool CoordinatedEncounterManager::isScheduleCompatible(
     const Person& invitee, int slot, const EncounterType& type,
     int day_type_idx) const {
-  if (invitee.cached_schedule_type_ == nullptr) {
-    return true;  // No schedule cached → assume free as fallback
-  }
+  // Every living local person has a schedule from setup on.
+  if (invitee.cached_schedule_type_ == nullptr)
+    throw std::logic_error("coordinated encounters: invitee " +
+                           std::to_string(invitee.id) + " has no schedule");
 
   const auto* sched = invitee.cached_schedule_type_;
   if (day_type_idx < 0 ||
@@ -564,15 +567,13 @@ EncounterReply CoordinatedEncounterManager::replyForOneProposal(
   // venue type, so the venue type cannot identify one. Needed for the
   // mutual-proposal bypass decision below.
   const EncounterType* matched = plan_.find(prop.encounter_type_id);
-  if (!matched) {
-    reply.status = ReplyStatus::REJECTED_NO_MATCHING_DEF;
-    std::cerr
-        << "[Rank " << mpi_rank_ << "] WARNING: Encounter " << prop.encounter_id
-        << " has encounter_type_id " << static_cast<int>(prop.encounter_type_id)
-        << " which matches no switched-on encounter definition. Rejecting."
-        << std::endl;
-    return reply;
-  }
+  // Every rank builds the same plan, so a proposal always has an owning type.
+  if (!matched)
+    throw std::logic_error(
+        "coordinated encounters: proposal " +
+        std::to_string(prop.encounter_id) + " has encounter_type_id " +
+        std::to_string(static_cast<int>(prop.encounter_type_id)) +
+        ", which no switched-on encounter owns");
 
   // A visit takes the invitee away for its whole length, so it cannot overlap
   // anything else they have agreed to host or attend. An invitee on some other

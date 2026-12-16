@@ -210,6 +210,15 @@ void CoordinatedEncounterConfig::resolve(
     const ScheduleConfig& schedule) {
   plan_ = EncounterPlan();
   checkDefs(*this);
+  // Every def's name joins the registry, even with encounters off: a follow
+  // rule's encounter_type may name one, and follows run either way.
+  for (const auto& enc : encounters) {
+    if (std::find(world.encounter_type_names.begin(),
+                  world.encounter_type_names.end(),
+                  enc.name) == world.encounter_type_names.end()) {
+      world.encounter_type_names.push_back(enc.name);
+    }
+  }
   if (!enabled) return;
   checkSlotsPerDay(*this, schedule);
 
@@ -240,15 +249,6 @@ void CoordinatedEncounterConfig::resolve(
       if (groups[g].name == name) return static_cast<int>(g);
     return -1;
   };
-
-  // Populate encounter_type_names in WorldState if not already there
-  for (const auto& enc : encounters) {
-    if (std::find(world.encounter_type_names.begin(),
-                  world.encounter_type_names.end(),
-                  enc.name) == world.encounter_type_names.end()) {
-      world.encounter_type_names.push_back(enc.name);
-    }
-  }
 
   // Defs are already sorted by priority (done in config_loader).
   std::vector<EncounterType> types;

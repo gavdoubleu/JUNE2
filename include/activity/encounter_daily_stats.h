@@ -25,7 +25,6 @@ class EncounterDailyStats {
     kRejectedNotFound,
     kRejectedDead,
     kRejectedCommitted,
-    kRejectedNoDef,
     kRejectedSchedule,
     kRejectedDeclined,
     kFinalized,

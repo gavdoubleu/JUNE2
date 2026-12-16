@@ -113,9 +113,8 @@ struct FollowRulesConfig {
   std::vector<FollowConfig> rules;
 
   // Resolve every enabled rule against the world. Config::resolve calls this
-  // before CoordinatedEncounterConfig::resolve: a rule's encounter_type is
-  // looked up in world.encounter_type_names before encounter resolve adds the
-  // encounter names to it.
+  // after CoordinatedEncounterConfig::resolve, which adds the encounter names
+  // to world.encounter_type_names that a rule's encounter_type may name.
   void resolve(WorldState& world);
 };
 

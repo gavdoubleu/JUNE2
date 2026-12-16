@@ -166,7 +166,8 @@ std::string validateReply(const june::EncounterReply& r,
   if (r.slot < 0 || r.slot >= 256) return "slot out of [0,256)";
   if (num_encounter_types > 0 && r.encounter_type_id >= num_encounter_types)
     return "encounter_type_id >= encounter_type_names.size()";
-  if (static_cast<uint8_t>(r.status) > 6) return "status out of range";
+  if (r.status > june::ReplyStatus::REJECTED_DECLINED)
+    return "status out of range";
   return {};
 }
 
