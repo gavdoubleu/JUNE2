@@ -123,26 +123,27 @@ CoordinatedEncounterManager::CoordinatedEncounterManager(
       config_(config),
       mpi_rank_(mpi_rank),
       plan_(config.coordinated_encounters.plan()) {
-  // Switched off, the plan is empty, so nothing here can stop the run.
   groups_.resize(plan_.groups().size());
   for (size_t g = 0; g < groups_.size(); ++g)
     groups_[g].group = &config.coordinated_encounters.frequency_groups.at(
         plan_.groups()[g].name);
-  for (const EncounterType& type : plan_.types()) {
-    if (!type.enabled) continue;
-    proposing_.push_back(&type);
-    if (type.group >= 0) groups_[type.group].used = true;
+  std::vector<bool> used(groups_.size(), false);
+  for (const EncounterType& type : plan_.types())
+    if (type.group >= 0) used[type.group] = true;
+  // The rows read only what stays fixed over a run, and the population is
+  // fixed once loaded (a restore maps onto it by id), so each person's
+  // match is worked out once, here.
+  for (size_t g = 0; g < groups_.size(); ++g) {
+    GroupRows& rows = groups_[g];
+    if (!used[g] || rows.group->rows.empty()) continue;
+    rows.row_by_person.reserve(world_.people.size());
+    for (const Person& person : world_.people)
+      rows.row_by_person.push_back(
+          firstMatchingRow(person, world_, *rows.group, kNoRow));
   }
   group_today_.assign(groups_.size(), GroupToday::Unrolled);
+  if (mpi_rank_ == 0) logEncounterConfig();
   resetDaily();
-}
-
-void CoordinatedEncounterManager::prepareGroupRows() {
-  for (auto& g : groups_) {
-    if (!g.used || g.group->rows.empty()) continue;
-    if (g.row_by_person.size() != world_.people.size())
-      g.row_by_person.assign(world_.people.size(), kUnmatched);
-  }
 }
 
 // =============================================================================
@@ -186,9 +187,7 @@ bool CoordinatedEncounterManager::isFrequencyGroupBudgetAvailable(
     const PlannedGroup& planned = plan_.groups()[group];
     double daily_p = 0.0;
     if (!g.group->rows.empty()) {
-      uint32_t& row = g.row_by_person[person_idx];
-      if (row == kUnmatched)
-        row = firstMatchingRow(person, world_, *g.group, kNoRow);
+      const uint32_t row = g.row_by_person[person_idx];
       if (row != kNoRow) daily_p = g.group->rows[row].daily_probability;
     }
     // Budget-only: nothing to roll; only the spent check below applies.
@@ -235,11 +234,23 @@ bool CoordinatedEncounterManager::rollParticipationRate(
   return rate > 0.0 && uniform01(participation_gen) < rate;
 }
 
+void CoordinatedEncounterManager::logEncounterConfig() const {
+  // One line per type, in priority order (= def order), at construction so a
+  // resumed run prints it too. Names are unique, so the name finds the def.
+  const auto& defs = config_.coordinated_encounters.encounters;
+  for (const EncounterType& type : plan_.types()) {
+    const auto def = std::find_if(
+        defs.begin(), defs.end(),
+        [&](const CoordinatedEncounterDef& d) { return d.name == type.name; });
+    logEncounterConfig(*def, type);
+  }
+}
+
 void CoordinatedEncounterManager::logEncounterConfig(
     const CoordinatedEncounterDef& enc_def, const EncounterType& type) const {
-  // One-line config dump (rank 0, day 0). Shows the rate source and the
-  // resolved acceptance value, so silent defaults (acceptance_probability
-  // omitted -> 1.0) are visible in the log rather than invisible.
+  // One-line config dump. Shows the rate source and the resolved acceptance
+  // value, so silent defaults (acceptance_probability omitted -> 1.0) are
+  // visible in the log rather than invisible.
   const bool budget_only =
       type.group >= 0 && plan_.groups()[type.group].budget_only;
   std::cout << "[CoordEnc] '" << enc_def.name << "' rate=";
@@ -418,16 +429,6 @@ bool CoordinatedEncounterManager::isScheduleCompatible(
 void CoordinatedEncounterManager::generateProposals(
     int current_day, std::vector<EncounterProposal>& out_proposals,
     int day_type_idx) {
-  if (!config_.coordinated_encounters.enabled) return;
-  if (current_day == 0 && mpi_rank_ == 0) {
-    // The plan holds one type per def, in def order.
-    const auto& defs = config_.coordinated_encounters.encounters;
-    for (size_t i = 0; i < defs.size(); ++i)
-      if (defs[i].enabled) logEncounterConfig(defs[i], plan_.types()[i]);
-  }
-  if (proposing_.empty()) return;
-  prepareGroupRows();
-
   // Person by person, each person's encounter types in priority order. A
   // host's proposals depend only on its own state and on the (read-only)
   // world: every stream is keyed on the host, and the only state written is
@@ -439,8 +440,8 @@ void CoordinatedEncounterManager::generateProposals(
     std::fill(group_today_.begin(), group_today_.end(), GroupToday::Unrolled);
     host_venues_ready_ = false;
     SlotMask host_slots = 0;
-    for (const EncounterType* type : proposing_) {
-      proposeForOnePersonOneEncounter(person, person_idx, *type, current_day,
+    for (const EncounterType& type : plan_.types()) {
+      proposeForOnePersonOneEncounter(person, person_idx, type, current_day,
                                       day_type_idx, host_slots, out_proposals);
     }
     committed_slots_[person_idx] |= host_slots;
@@ -510,14 +511,12 @@ void CoordinatedEncounterManager::processProposals(
     const std::vector<EncounterProposal>& in_proposals,
     const std::vector<EncounterProposal>& host_proposals,
     std::vector<EncounterReply>& out_replies, int day_type_idx) {
-  if (!config_.coordinated_encounters.enabled) return;
-
   std::vector<EncounterProposal> sorted_proposals =
       buildSortedProposals(in_proposals);
   ProposalSet proposal_set = buildProposalKeySet(
       sorted_proposals, host_proposals, [this](uint8_t type_id) {
         const EncounterType* type = plan_.find(type_id);
-        return type != nullptr && type->enabled && type->is_virtual;
+        return type != nullptr && type->is_virtual;
       });
 
   out_replies.reserve(out_replies.size() + sorted_proposals.size());
@@ -555,14 +554,13 @@ EncounterReply CoordinatedEncounterManager::replyForOneProposal(
   // venue type, so the venue type cannot identify one. Needed for the
   // mutual-proposal bypass decision below.
   const EncounterType* matched = plan_.find(prop.encounter_type_id);
-  if (matched != nullptr && !matched->enabled) matched = nullptr;
   if (!matched) {
     reply.status = ReplyStatus::REJECTED_NO_MATCHING_DEF;
-    std::cerr << "[Rank " << mpi_rank_ << "] WARNING: Encounter "
-              << prop.encounter_id << " has encounter_type_id "
-              << static_cast<int>(prop.encounter_type_id)
-              << " which matches no enabled encounter definition. Rejecting."
-              << std::endl;
+    std::cerr
+        << "[Rank " << mpi_rank_ << "] WARNING: Encounter " << prop.encounter_id
+        << " has encounter_type_id " << static_cast<int>(prop.encounter_type_id)
+        << " which matches no switched-on encounter definition. Rejecting."
+        << std::endl;
     return reply;
   }
 
@@ -672,7 +670,6 @@ void CoordinatedEncounterManager::finalizeEncounters(
 }
 
 void CoordinatedEncounterManager::printDailyEncounterSummary(int day) const {
-  if (!config_.coordinated_encounters.enabled) return;
   stats_.reduceAndPrint(day, plan_, mpi_rank_ == 0, std::cout);
 }
 

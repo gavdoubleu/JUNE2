@@ -252,11 +252,11 @@ void CoordinatedEncounterConfig::resolve(
 
   // Defs are already sorted by priority (done in config_loader).
   std::vector<EncounterType> types;
+  std::vector<int16_t> switched_off_visit_schedules;
   uint64_t rng_stream = 0;
   for (const auto& enc : encounters) {
     EncounterType type;
     type.name = enc.name;
-    type.enabled = enc.enabled;
 
     // The loop above put the name in the registry, so the only way this
     // lookup can fail is the registry outgrowing the uint8_t id: 255 is
@@ -353,12 +353,20 @@ void CoordinatedEncounterConfig::resolve(
         type.virtual_matrix_id = id_it->second;
       }
     }
-    types.push_back(std::move(type));
+    // A switched-off def is checked like any other but stays out of the
+    // plan, so nothing downstream filters on it. Its hop schedule still
+    // counts as a visit: a resumed checkpoint may hold someone mid-trip.
+    if (enc.enabled) {
+      types.push_back(std::move(type));
+    } else if (type.visit_hop) {
+      switched_off_visit_schedules.push_back(type.visit_hop->schedule_idx);
+    }
   }
 
   // One type per id, so every reader keyed on the id agrees on its type. The
   // id comes from the name, and checkDefs refused repeated names.
-  plan_ = EncounterPlan(std::move(types), std::move(groups));
+  plan_ = EncounterPlan(std::move(types), std::move(groups),
+                        switched_off_visit_schedules);
 }
 
 }  // namespace june

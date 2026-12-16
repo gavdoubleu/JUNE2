@@ -1041,7 +1041,9 @@ TEST_CASE(
   }
 
   SUBCASE("a disabled def's proposal matches no def") {
-    prop.encounter_type_id = types[2].type_id;
+    REQUIRE(types.size() == 2);  // the disabled def has no type
+    prop.encounter_type_id =
+        static_cast<uint8_t>(tw.world.getEncounterTypeIndex("disabled"));
     std::vector<EncounterReply> replies;
     cem.processProposals({prop}, {prop}, replies, 0);
     REQUIRE(replies.size() == 1);
@@ -3405,14 +3407,7 @@ TEST_CASE("freq_group — naming an undeclared group is a config error") {
       4, 1, "pub", "friendships", "social", false, "", {"leisure"},
       InviteDistribution{DistributionType::FIXED, 1.0, 0.5, 1}, 1.0, 1.0);
   tw.config.coordinated_encounters.encounters[0].frequency_group = "missing";
-
-  SUBCASE("resolve refuses it") {
-    CHECK_THROWS_AS(tw.config.resolve(tw.world), std::runtime_error);
-  }
-  SUBCASE("but not with coordinated encounters switched off") {
-    tw.config.coordinated_encounters.enabled = false;
-    CHECK_NOTHROW(CoordinatedEncounterManager(tw.world, tw.config, 0));
-  }
+  CHECK_THROWS_AS(tw.config.resolve(tw.world), std::runtime_error);
 }
 
 // A def built in code skips the loader, so resolve holds it to the same rules,
@@ -3474,22 +3469,35 @@ TEST_CASE("Encounter type ids — one def owns each, enabled or not") {
             std::string::npos);
     }
   }
-  SUBCASE("a disabled def still owns its type id") {
+  SUBCASE("a disabled def keeps its type id but stays out of the plan") {
     CoordinatedEncounterDef off = ce.encounters[0];
     off.name = "social_off";
     off.enabled = false;
-    off.trigger_slots = {"leisure", "residence"};
     ce.encounters.push_back(off);
     tw.config.resolve(tw.world);
-    const EncounterType& resolved = ce.plan().types()[1];
-    const EncounterType* owner = ce.plan().find(resolved.type_id);
-    REQUIRE(owner != nullptr);
-    CHECK(owner->name == "social_off");
-    CHECK_FALSE(owner->enabled);
-    CHECK(resolved.trigger_activity_indices ==
-          std::vector<int16_t>{
-              static_cast<int16_t>(tw.world.getActivityIndex("leisure")),
-              static_cast<int16_t>(tw.world.getActivityIndex("residence"))});
+    const int off_id = tw.world.getEncounterTypeIndex("social_off");
+    REQUIRE(off_id >= 0);
+    CHECK(off_id != ce.plan().types()[0].type_id);
+    REQUIRE(ce.plan().types().size() == 1);
+    CHECK(ce.plan().find(static_cast<uint8_t>(off_id)) == nullptr);
+  }
+  SUBCASE("a disabled def's hop schedule still counts as a visit") {
+    // A resumed checkpoint may hold someone mid-trip on it.
+    ScheduleType hop;
+    hop.name = "sleepover";
+    hop.is_temporary = true;
+    hop.flat_slots = {TimeSlot{}};
+    ScheduleConfig schedule;
+    schedule.schedule_types = {hop};
+    CoordinatedEncounterDef off = ce.encounters[0];
+    off.name = "social_off";
+    off.enabled = false;
+    off.hop_schedule = "sleepover";
+    ce.encounters.push_back(off);
+    ce.resolve(tw.world, tw.config.contact_matrices, schedule);
+    CHECK(ce.plan().find(static_cast<uint8_t>(
+              tw.world.getEncounterTypeIndex("social_off"))) == nullptr);
+    CHECK(ce.plan().isVisitSchedule(0));
   }
   SUBCASE("resolving again gives the same table") {
     const uint8_t type_id = ce.plan().types()[0].type_id;

@@ -498,10 +498,13 @@ Simulator::Simulator(WorldState& world, Config& config,
   interaction_manager_->setRuntimeGroupAllocator(
       runtime_group_allocator_.get());
 
-  // Initialize coordinated encounter manager
   const int rank = getRank();
-  coordinated_encounter_manager_ =
-      std::make_unique<CoordinatedEncounterManager>(world_, config_, rank);
+  // Switched off, there is no manager, and every encounter step returns
+  // early. Every rank reads the same config, so all skip the collective
+  // exchanges together.
+  if (config_.coordinated_encounters.enabled)
+    coordinated_encounter_manager_ =
+        std::make_unique<CoordinatedEncounterManager>(world_, config_, rank);
 
   // Resolve infection seed selection criteria against the loaded world.
   infection_seeder_->resolveConfig(world_);

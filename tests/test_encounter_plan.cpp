@@ -18,18 +18,15 @@ EncounterType typeOf(const std::string& name, uint8_t type_id) {
 }  // namespace
 
 TEST_CASE("encounter plan: one lookup by type id, types kept in order") {
-  EncounterType off = typeOf("off", 2);
-  off.enabled = false;
-  const EncounterPlan plan({typeOf("first", 7), off, typeOf("third", 0)}, {});
+  const EncounterPlan plan(
+      {typeOf("first", 7), typeOf("second", 2), typeOf("third", 0)}, {});
 
   REQUIRE(plan.types().size() == 3);
   CHECK(plan.types()[0].name == "first");
   CHECK(plan.types()[2].name == "third");
   REQUIRE(plan.find(7) != nullptr);
   CHECK(plan.find(7)->name == "first");
-  // A switched-off type still owns its id.
-  REQUIRE(plan.find(2) != nullptr);
-  CHECK_FALSE(plan.find(2)->enabled);
+  CHECK(plan.find(2)->name == "second");
   CHECK(plan.find(0)->name == "third");
   CHECK(plan.find(1) == nullptr);
   CHECK(plan.find(255) == nullptr);
@@ -49,6 +46,12 @@ TEST_CASE("encounter plan: visit schedules come from the types' hops") {
   CHECK_FALSE(plan.isVisitSchedule(2));
   CHECK_FALSE(plan.isVisitSchedule(4));
   CHECK_FALSE(plan.isVisitSchedule(-1));
+}
+
+TEST_CASE("encounter plan: a switched-off def's hop is still a visit") {
+  const EncounterPlan plan({typeOf("plain", 1)}, {}, {5});
+  CHECK(plan.isVisitSchedule(5));
+  CHECK_FALSE(plan.isVisitSchedule(3));
 }
 
 TEST_CASE("encounter plan: virtual types list the matrix they mix under") {

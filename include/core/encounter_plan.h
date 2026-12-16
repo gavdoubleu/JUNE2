@@ -63,7 +63,6 @@ struct VirtualEncounterMatrix {
 struct EncounterType {
   std::string name;
   uint8_t type_id = kDefaultEncounterTypeId;
-  bool enabled = true;
 
   int network_idx = -1;
   bool is_virtual = false;
@@ -89,7 +88,7 @@ struct EncounterType {
   InviteDistribution daily_max_distribution;
 
   int group = -1;  // index into EncounterPlan::groups(), or -1
-  // Keys the per-(host, day) stream: the type's position among enabled types.
+  // Keys the per-(host, day) stream: the type's position in the plan.
   uint64_t rng_stream = 0;
   // A Participation type's name-keyed stream for its daily roll.
   uint64_t participation_rng_key = 0;
@@ -104,26 +103,30 @@ struct PlannedGroup {
   uint64_t rng_key = 0;  // hash_name(name): keys the daily budget roll
 };
 
-// Every encounter type in priority order, and the one way to look one up by
-// its id. Built by CoordinatedEncounterConfig::resolve; empty when
-// coordinated encounters are switched off.
+// Every switched-on encounter type in priority order, and the one way to look
+// one up by its id. Built by CoordinatedEncounterConfig::resolve; empty when
+// coordinated encounters are switched off. A switched-off def has no type
+// here; only its hop schedule is kept, as a visit schedule.
 class EncounterPlan {
  public:
   EncounterPlan() = default;
   // Types in priority order with distinct ids; groups in name order.
+  // extra_visit_schedules: hop schedules of switched-off defs, which still
+  // count as visits.
   EncounterPlan(std::vector<EncounterType> types,
-                std::vector<PlannedGroup> groups);
+                std::vector<PlannedGroup> groups,
+                const std::vector<int16_t>& extra_visit_schedules = {});
 
   const std::vector<EncounterType>& types() const { return types_; }
   const std::vector<PlannedGroup>& groups() const { return groups_; }
 
-  // The type owning an id, enabled or not; nullptr if none.
+  // The type owning an id; nullptr if none or switched off.
   const EncounterType* find(uint8_t type_id) const {
     const int16_t index = index_by_type_id_[type_id];
     return index < 0 ? nullptr : &types_[static_cast<size_t>(index)];
   }
 
-  // Whether a schedule is some type's visit hop (enabled or not).
+  // Whether a schedule is some def's visit hop, switched on or off.
   bool isVisitSchedule(int16_t schedule_idx) const {
     return schedule_idx >= 0 &&
            static_cast<size_t>(schedule_idx) < is_visit_schedule_.size() &&

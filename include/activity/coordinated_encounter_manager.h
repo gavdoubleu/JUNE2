@@ -16,6 +16,8 @@ namespace june {
 
 class CoordinatedEncounterManager {
  public:
+  // Build only when coordinated encounters are switched on: nothing in here
+  // checks. Every rank reads the same config, so all build one or none.
   CoordinatedEncounterManager(const WorldState& world, const Config& config,
                               int mpi_rank);
 
@@ -71,16 +73,14 @@ class CoordinatedEncounterManager {
   // Per-run state of one plan group (same index as EncounterPlan::groups()).
   struct GroupRows {
     const FrequencyGroup* group = nullptr;
-    bool used = false;  // some proposing type belongs to it
-    // First CSV row each person (by person_idx) matches: kNoRow if none,
-    // kUnmatched until the person is first evaluated. The rows may only read
-    // what stays fixed over a run (resolve refuses days_since_recovery), so
-    // the match is kept; the roll against its rate stays daily. Empty for a
-    // group without rows.
+    // First CSV row each person (by person_idx) matches, kNoRow if none,
+    // worked out at construction. The rows may only read what stays fixed
+    // over a run (resolve refuses days_since_recovery), so the match is kept;
+    // the roll against its rate stays daily. Empty for a group without rows
+    // or that no type belongs to.
     std::vector<uint32_t> row_by_person;
   };
   static constexpr uint32_t kNoRow = 0xFFFFFFFE;
-  static constexpr uint32_t kUnmatched = 0xFFFFFFFF;
 
   // Where an encounter is held.
   struct VenueChoice {
@@ -98,8 +98,6 @@ class CoordinatedEncounterManager {
   // --- built once, in the constructor ---
   const EncounterPlan& plan_;
   std::vector<GroupRows> groups_;  // indexed like plan_.groups()
-  // The enabled types, in priority order: the ones that propose.
-  std::vector<const EncounterType*> proposing_;
 
   // --- daily state, cleared by resetDaily ---
   // Per person_idx: slots committed today, as host (set while generating)
@@ -116,10 +114,8 @@ class CoordinatedEncounterManager {
   bool host_venues_ready_ = false;
   std::vector<PersonId> partners_;
 
-  // Sizes each used group's row_by_person to the world, all unmatched.
-  void prepareGroupRows();
-
-  // Logs encounter definition config on Day 0, Rank 0 only
+  // Logs every def that runs, one line each; rank 0, at construction.
+  void logEncounterConfig() const;
   void logEncounterConfig(const CoordinatedEncounterDef& enc_def,
                           const EncounterType& type) const;
 

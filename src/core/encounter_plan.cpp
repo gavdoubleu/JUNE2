@@ -5,8 +5,16 @@
 namespace june {
 
 EncounterPlan::EncounterPlan(std::vector<EncounterType> types,
-                             std::vector<PlannedGroup> groups)
+                             std::vector<PlannedGroup> groups,
+                             const std::vector<int16_t>& extra_visit_schedules)
     : types_(std::move(types)), groups_(std::move(groups)) {
+  auto markVisit = [this](int16_t schedule_idx) {
+    if (schedule_idx < 0) return;
+    const auto hop = static_cast<size_t>(schedule_idx);
+    if (is_visit_schedule_.size() <= hop) is_visit_schedule_.resize(hop + 1);
+    is_visit_schedule_[hop] = true;
+  };
+  for (int16_t schedule_idx : extra_visit_schedules) markVisit(schedule_idx);
   for (size_t index = 0; index < types_.size(); ++index) {
     const EncounterType& type = types_[index];
     int16_t& slot = index_by_type_id_[type.type_id];
@@ -17,11 +25,7 @@ EncounterPlan::EncounterPlan(std::vector<EncounterType> types,
                                std::to_string(type.type_id));
     slot = static_cast<int16_t>(index);
 
-    if (type.visit_hop && type.visit_hop->schedule_idx >= 0) {
-      const auto hop = static_cast<size_t>(type.visit_hop->schedule_idx);
-      if (is_visit_schedule_.size() <= hop) is_visit_schedule_.resize(hop + 1);
-      is_visit_schedule_[hop] = true;
-    }
+    if (type.visit_hop) markVisit(type.visit_hop->schedule_idx);
   }
 }
 
