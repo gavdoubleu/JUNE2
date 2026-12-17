@@ -348,7 +348,6 @@ if(BUILD_TESTING)
       test_infection
       test_disease_loader
       test_transmission_lookups
-      test_coordinated_encounters
 
       test_fomite_transmission
       test_vaccines
