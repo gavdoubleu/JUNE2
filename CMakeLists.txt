@@ -432,7 +432,8 @@ if(BUILD_TESTING)
       encounters/test_encounter_replies
       encounters/test_encounter_pipeline
       encounters/test_encounter_eligibility
-      encounters/test_encounter_rates)
+      encounters/test_encounter_rates
+      encounters/test_encounter_config)
   add_executable(june_tests tests/june_tests_main.cpp)
   set(JUNE_STANDARD_TEST_SOURCES)
   foreach(test_name IN LISTS JUNE_STANDARD_TESTS)

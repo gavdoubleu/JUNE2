@@ -295,6 +295,39 @@ inline void scheduleAll(EncounterTestWorld& tw,
   resolveTestWorld(tw);
 }
 
+// ---- rate_source: participation ----
+// Test world activities: residence 0, work 1, leisure 2.
+// Test day types: workday 0, rest_day 1.
+
+// slots_per_day leisure slots on both day types, with these leisure rates.
+inline ScheduleType makeLeisureSchedule(const std::string& name,
+                                        int slots_per_day, double workday_rate,
+                                        double rest_day_rate) {
+  ScheduleType sched;
+  sched.name = name;
+  for (const char* day_type : {"workday", "rest_day"}) {
+    for (int slot_idx = 0; slot_idx < slots_per_day; ++slot_idx) {
+      sched.slots_by_day_type[day_type].push_back(allDaySlot(
+          "slot_" + std::to_string(slot_idx), {"leisure", "residence"}));
+    }
+  }
+  sched.participation_by_day_type_id = {{0.0, 0.0, workday_rate},
+                                        {0.0, 0.0, rest_day_rate}};
+  return sched;
+}
+
+// Encounter "social" with its rate read from participation.
+inline EncounterTestWorld buildParticipationWorld(int num_people) {
+  EncounterWorldOptions options;
+  options.people = num_people;
+  auto tw = buildEncounterWorld(options);
+  auto& def = tw.config.coordinated_encounters.encounters[0];
+  def.proposal_probability.reset();
+  def.rate_from_participation = true;
+  tw.config.resolve(tw.world);
+  return tw;
+}
+
 // A single-row frequency group whose row matches everyone.
 inline void installFrequencyGroup(EncounterTestWorld& tw,
                                   const std::string& group_name,

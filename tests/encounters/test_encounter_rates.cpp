@@ -17,9 +17,6 @@ using namespace june::encounter_fixtures;
 
 namespace {
 
-// Test world activities: residence 0, work 1, leisure 2.
-// Test day types: workday 0, rest_day 1.
-
 std::set<PersonId> hostsOnDay(const EncounterTestWorld& tw, int day,
                               int day_type_idx) {
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
@@ -66,25 +63,6 @@ CoordinatedEncounterDef& addSecondType(EncounterTestWorld& tw,
   return encounters.back();
 }
 
-ScheduleType makeLeisureSchedule(const std::string& name, int slots_per_day,
-                                 double workday_rate, double rest_day_rate) {
-  ScheduleType sched;
-  sched.name = name;
-  for (const char* day_type : {"workday", "rest_day"}) {
-    for (int slot_idx = 0; slot_idx < slots_per_day; ++slot_idx) {
-      TimeSlot ts;
-      ts.name = "slot_" + std::to_string(slot_idx);
-      ts.start = "00:00";
-      ts.end = "23:59";
-      ts.allowed_activities = {"leisure", "residence"};
-      sched.slots_by_day_type[day_type].push_back(ts);
-    }
-  }
-  sched.participation_by_day_type_id = {{0.0, 0.0, workday_rate},
-                                        {0.0, 0.0, rest_day_rate}};
-  return sched;
-}
-
 // Gives person i schedule schedule_of(i).
 void assignSchedules(EncounterTestWorld& tw,
                      const std::vector<ScheduleType>& schedules,
@@ -95,17 +73,6 @@ void assignSchedules(EncounterTestWorld& tw,
     person.cached_schedule_type_ = &tw.schedule_storage[schedule_of(person.id)];
   }
   resolveTestWorld(tw);
-}
-
-EncounterTestWorld buildParticipationWorld(int num_people) {
-  EncounterWorldOptions options;
-  options.people = num_people;
-  auto tw = buildEncounterWorld(options);
-  auto& def = tw.config.coordinated_encounters.encounters[0];
-  def.proposal_probability.reset();
-  def.rate_from_participation = true;
-  tw.config.resolve(tw.world);
-  return tw;
 }
 
 void addBudgetOnlyGroup(EncounterTestWorld& tw) {
