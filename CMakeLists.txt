@@ -427,7 +427,8 @@ if(BUILD_TESTING)
       test_response_runner
       test_contact_window
       test_visit_hop
-      test_encounter_plan)
+      test_encounter_plan
+      encounters/test_encounter_proposals)
   add_executable(june_tests tests/june_tests_main.cpp)
   set(JUNE_STANDARD_TEST_SOURCES)
   foreach(test_name IN LISTS JUNE_STANDARD_TESTS)
