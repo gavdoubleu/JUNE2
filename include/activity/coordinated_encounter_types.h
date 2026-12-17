@@ -1,13 +1,12 @@
 #pragma once
 
-#include <algorithm>
 #include <cstdint>
-#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "core/types.h"
+#include "utils/deterministic_rng.h"
 
 namespace june {
 
@@ -27,7 +26,6 @@ enum class ReplyStatus : uint8_t {
 };
 
 struct EncounterProposal {
-  int encounter_id;
   PersonId host_id;
   int host_rank;
   PersonId invitee_id;
@@ -43,7 +41,6 @@ struct EncounterProposal {
 };
 
 struct EncounterReply {
-  int encounter_id;
   PersonId host_id;
   PersonId invitee_id;
   VenueId venue_id;
@@ -55,7 +52,6 @@ struct EncounterReply {
 };
 
 struct CoordinatedEncounter {
-  int encounter_id;
   PersonId host_id;
   VenueId venue_id;
   int venue_type_id;
@@ -72,75 +68,110 @@ struct CoordinatedEncounter {
   std::vector<PersonId> participants;
 };
 
+// An encounter is one host's meeting of one encounter type in one slot, so
+// (host, slot, type) is its exact key. The key is computed from those fields,
+// never stored, so it cannot disagree with them.
+//
+//   bits 49..14  host_id  (36 bits)
+//   bits 13..8   slot     (6 bits, 0..kMaxSlotsPerDay-1)
+//   bits  7..0   type     (8 bits, encounter_type_id)
+inline constexpr int kEncounterKeyTypeBits = 8;
+inline constexpr int kEncounterKeySlotBits = 6;
+inline constexpr int kEncounterKeyHostBits = 36;
+inline constexpr int kEncounterKeyBits =
+    kEncounterKeyTypeBits + kEncounterKeySlotBits + kEncounterKeyHostBits;
+
+namespace encounter_key_detail {
+inline void checkFits(const char* what, const char* name, int64_t value,
+                      int bits) {
+  if (value < 0 || value >= (int64_t{1} << bits))
+    throw std::runtime_error(std::string(what) + ": " + name + " " +
+                             std::to_string(value) + " does not fit in " +
+                             std::to_string(bits) + " bits (limit " +
+                             std::to_string((int64_t{1} << bits) - 1) + ")");
+}
+}  // namespace encounter_key_detail
+
+// Throws for a field that does not fit; nothing is clamped or wrapped,
+// because a wrapped key would name another encounter.
+inline uint64_t encounterKey(int64_t host_id, int64_t slot,
+                             int64_t encounter_type_id) {
+  using encounter_key_detail::checkFits;
+  checkFits("coordinated encounter key", "host_id", host_id,
+            kEncounterKeyHostBits);
+  checkFits("coordinated encounter key", "slot", slot, kEncounterKeySlotBits);
+  checkFits("coordinated encounter key", "encounter_type_id", encounter_type_id,
+            kEncounterKeyTypeBits);
+  return (static_cast<uint64_t>(host_id)
+          << (kEncounterKeySlotBits + kEncounterKeyTypeBits)) |
+         (static_cast<uint64_t>(slot) << kEncounterKeyTypeBits) |
+         static_cast<uint64_t>(encounter_type_id);
+}
+
+template <typename Record>
+uint64_t encounterKey(const Record& record) {
+  return encounterKey(record.host_id, record.slot, record.encounter_type_id);
+}
+
+struct EncounterKeyParts {
+  uint64_t host_id;
+  int slot;
+  int encounter_type_id;
+};
+
+inline EncounterKeyParts unpackEncounterKey(uint64_t key) {
+  const uint64_t slot_mask = (uint64_t{1} << kEncounterKeySlotBits) - 1;
+  const uint64_t type_mask = (uint64_t{1} << kEncounterKeyTypeBits) - 1;
+  return {key >> (kEncounterKeySlotBits + kEncounterKeyTypeBits),
+          static_cast<int>((key >> kEncounterKeyTypeBits) & slot_mask),
+          static_cast<int>(key & type_mask)};
+}
+
+// Clash order: the order an invitee weighs one slot's proposals in (the first
+// accepted takes the slot) and the order one slot's encounters are injected in
+// (a person in two ends up at the later). Ordering by the key alone would
+// settle every clash by host id, so this orders by a seeded hash of the key,
+// ties broken by the key: a total order, the same at any rank count, and
+// different for each random seed.
+struct EncounterClashOrder {
+  uint64_t random_seed;
+  bool operator()(uint64_t a, uint64_t b) const {
+    const uint64_t ha = mix_seed(random_seed, a, 0xC1A5'0DE7ULL);
+    const uint64_t hb = mix_seed(random_seed, b, 0xC1A5'0DE7ULL);
+    return ha != hb ? ha < hb : a < b;
+  }
+};
+
 // The id stamped on every row of one finalised encounter in the
-// coordinated_encounters dataset. It is built from what the encounter is, not
-// from a counter, so the same encounter gets the same id at any rank count.
+// coordinated_encounters dataset: the day above the encounter key. It is
+// built from what the encounter is, so the same encounter gets the same id at
+// any rank count.
 //
-//   bits 62..51  day      (12 bits, absolute simulation day, up to 4095)
-//   bits 50..36  ordinal  (15 bits, the host's records that day, numbered
-//                          from 0 in encounter_id order)
-//   bits 35..0   host_id  (36 bits)
+//   bits 61..50  day  (12 bits, absolute simulation day, up to 4095)
+//   bits 49..0   encounter key
 //
-// 63 bits in all, so the value is always positive when read as a signed
-// 64 bit integer. A field that does not fit throws; nothing is clamped or
-// wrapped, because a wrapped id would collide with another encounter's.
-inline constexpr int kGroupIdHostBits = 36;
-inline constexpr int kGroupIdOrdinalBits = 15;
+// 62 bits in all, so the value is always positive when read as a signed
+// 64 bit integer.
 inline constexpr int kGroupIdDayBits = 12;
+
+inline uint64_t encounterGroupId(int64_t day, uint64_t key) {
+  encounter_key_detail::checkFits("coordinated encounter group_id", "day", day,
+                                  kGroupIdDayBits);
+  if (key >> kEncounterKeyBits)
+    throw std::runtime_error("coordinated encounter group_id: key " +
+                             std::to_string(key) + " does not fit in " +
+                             std::to_string(kEncounterKeyBits) + " bits");
+  return (static_cast<uint64_t>(day) << kEncounterKeyBits) | key;
+}
 
 struct EncounterGroupIdParts {
   int day;
-  uint32_t ordinal;
-  uint64_t host_id;
+  uint64_t key;
 };
 
-inline uint64_t packEncounterGroupId(int64_t day, int64_t ordinal,
-                                     int64_t host_id) {
-  auto check = [](const char* name, int64_t value, int bits) {
-    if (value < 0 || value >= (int64_t{1} << bits))
-      throw std::runtime_error(
-          "coordinated encounter group_id: " + std::string(name) + " " +
-          std::to_string(value) + " does not fit in " + std::to_string(bits) +
-          " bits (limit " + std::to_string((int64_t{1} << bits) - 1) + ")");
-  };
-  check("day", day, kGroupIdDayBits);
-  check("ordinal", ordinal, kGroupIdOrdinalBits);
-  check("host_id", host_id, kGroupIdHostBits);
-  return (static_cast<uint64_t>(day)
-          << (kGroupIdOrdinalBits + kGroupIdHostBits)) |
-         (static_cast<uint64_t>(ordinal) << kGroupIdHostBits) |
-         static_cast<uint64_t>(host_id);
-}
-
 inline EncounterGroupIdParts unpackEncounterGroupId(uint64_t id) {
-  const uint64_t host_mask = (uint64_t{1} << kGroupIdHostBits) - 1;
-  const uint64_t ordinal_mask = (uint64_t{1} << kGroupIdOrdinalBits) - 1;
-  return {static_cast<int>(id >> (kGroupIdOrdinalBits + kGroupIdHostBits)),
-          static_cast<uint32_t>((id >> kGroupIdHostBits) & ordinal_mask),
-          id & host_mask};
-}
-
-// One id per record, aligned with `finalized`. A host's ordinal is the rank of
-// the record's encounter_id among that host's records, so it does not depend
-// on the order the records arrive in or on which rank holds them: all of a
-// host's replies are finalised on the host's own rank.
-inline std::vector<uint64_t> assignEncounterGroupIds(
-    const std::vector<CoordinatedEncounter>& finalized, int day) {
-  std::vector<size_t> order(finalized.size());
-  std::iota(order.begin(), order.end(), size_t{0});
-  std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-    if (finalized[a].host_id != finalized[b].host_id)
-      return finalized[a].host_id < finalized[b].host_id;
-    return finalized[a].encounter_id < finalized[b].encounter_id;
-  });
-  std::vector<uint64_t> ids(finalized.size());
-  int64_t ordinal = 0;
-  for (size_t k = 0; k < order.size(); ++k) {
-    const auto& enc = finalized[order[k]];
-    if (k > 0 && finalized[order[k - 1]].host_id != enc.host_id) ordinal = 0;
-    ids[order[k]] = packEncounterGroupId(day, ordinal++, enc.host_id);
-  }
-  return ids;
+  return {static_cast<int>(id >> kEncounterKeyBits),
+          id & ((uint64_t{1} << kEncounterKeyBits) - 1)};
 }
 
 }  // namespace june

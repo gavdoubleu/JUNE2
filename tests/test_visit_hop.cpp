@@ -95,7 +95,6 @@ struct VisitRig {
 
   CoordinatedEncounter encounter(const std::string& type) const {
     CoordinatedEncounter enc{};
-    enc.encounter_id = 1;
     enc.host_id = 0;
     enc.venue_id = 0;
     enc.venue_type_id = 0;

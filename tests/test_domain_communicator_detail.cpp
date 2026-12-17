@@ -127,7 +127,7 @@ TEST_CASE(
       reinterpret_cast<const char*>(&encounter.participants);
   const auto header_size = participants_field - base;
 
-  CHECK(header_size == 32);
+  CHECK(header_size == 24);
 }
 
 #else

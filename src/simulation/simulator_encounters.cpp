@@ -85,7 +85,8 @@ void Simulator::negotiateAndLogDailyEncounters(int day) {
   finalized.insert(finalized.end(),
                    std::make_move_iterator(negotiated.remote.begin()),
                    std::make_move_iterator(negotiated.remote.end()));
-  encounter_agenda_ = encounters::DailyAgenda::build(std::move(finalized));
+  encounter_agenda_ = encounters::DailyAgenda::build(
+      std::move(finalized), config_.simulation.random_seed);
 }
 
 void Simulator::logFinalizedEncountersLocally(
@@ -98,12 +99,9 @@ void Simulator::logFinalizedEncountersLocally(
   if (!config_.simulation.save_coordinated_encounters) return;
 
   // One group_id per finalised encounter, shared by its pair-rows. It is
-  // derived from (day, host, ordinal), so it is the same at any rank count.
-  const std::vector<uint64_t> group_ids =
-      assignEncounterGroupIds(finalized, day);
-  for (size_t i = 0; i < finalized.size(); ++i) {
-    const auto& enc = finalized[i];
-    const uint64_t group_id = group_ids[i];
+  // (day, encounter key), so it is the same at any rank count.
+  for (const auto& enc : finalized) {
+    const uint64_t group_id = encounterGroupId(day, encounterKey(enc));
     for (PersonId pid : enc.participants) {
       if (pid != enc.host_id) {
         event_logger_.logCoordinatedEncounter(

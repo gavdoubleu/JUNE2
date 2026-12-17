@@ -959,8 +959,8 @@ void Simulator::recordEncounterAttendance() {
   }
 #endif
   const int32_t day = current_day_num_;
-  std::vector<EncounterRecord> records =
-      attendanceRecords(day, slot_injected_, placed);
+  std::vector<EncounterRecord> records = attendanceRecords(
+      day, slot_injected_, placed, config_.simulation.random_seed);
 #ifdef USE_MPI
   if (exchange) {
     // ponytail: every rank gets every record that gained a follower, routing by

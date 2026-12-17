@@ -23,7 +23,7 @@
  *            proposed slot?
  *          - Do they accept based on acceptance_probability?
  *
- *  Phase 3 (finalizeEncounters): Accepted replies are grouped by encounter_id.
+ *  Phase 3 (finalizeEncounters): Accepted replies are grouped by encounter key.
  *          If at least one invitee accepted, a CoordinatedEncounter is created
  *          with all participants.
  *
@@ -559,7 +559,7 @@ TEST_CASE(
   REQUIRE(proposals.size() > 0);
 
   for (const auto& p : proposals) {
-    INFO("Proposal " << p.encounter_id << " has venue_id = " << p.venue_id);
+    INFO("Proposal of host " << p.host_id << " has venue_id = " << p.venue_id);
     CHECK(p.venue_id < 0);
   }
 }
@@ -669,7 +669,6 @@ TEST_CASE(
   CoordinatedEncounterManager cem2(tw.world, tw.config, 0);
 
   EncounterProposal good_prop;
-  good_prop.encounter_id = 1;
   good_prop.host_id = 0;
   good_prop.host_rank = 0;
   good_prop.invitee_id = 1;
@@ -786,7 +785,6 @@ TEST_CASE(
 
   // Proposal with pub type -> should be ACCEPTED
   EncounterProposal pub_prop;
-  pub_prop.encounter_id = 1;
   pub_prop.host_id = 0;
   pub_prop.host_rank = 0;
   pub_prop.invitee_id = 1;
@@ -806,7 +804,6 @@ TEST_CASE(
   // Proposal with classroom type -> the reply must carry the venue_type_id
   // that was sent, never one rewritten from the encounter def
   EncounterProposal class_prop = pub_prop;
-  class_prop.encounter_id = 2;
   class_prop.venue_type_id = classroom_type_id;
 
   std::vector<EncounterReply> replies2;
@@ -836,7 +833,6 @@ TEST_CASE(
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal prop;
-  prop.encounter_id = 1;
   prop.host_id = 0;
   prop.host_rank = 0;
   prop.invitee_id = 1;
@@ -892,7 +888,6 @@ TEST_CASE(
 
   // Manually construct the proposal — no RNG dependency
   EncounterProposal prop;
-  prop.encounter_id = 999;
   prop.host_id = 0;
   prop.host_rank = 0;
   prop.invitee_id = 1;
@@ -926,7 +921,6 @@ TEST_CASE("2e. processProposals — Dead invitee produces REJECTED_DEAD") {
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal prop;
-  prop.encounter_id = 1;
   prop.host_id = 0;
   prop.host_rank = 0;
   prop.invitee_id = 1;
@@ -958,7 +952,6 @@ TEST_CASE(
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal prop;
-  prop.encounter_id = 1;
   prop.host_id = 0;
   prop.host_rank = 0;
   prop.invitee_id = 999;  // Does not exist
@@ -993,7 +986,6 @@ TEST_CASE(
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal prop;
-  prop.encounter_id = 1;
   prop.host_id = 0;
   prop.host_rank = 0;
   prop.invitee_id = 1;
@@ -1042,7 +1034,6 @@ TEST_CASE(
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal prop;
-  prop.encounter_id = 1;
   prop.host_id = 0;
   prop.host_rank = 0;
   prop.invitee_id = 1;
@@ -1088,7 +1079,7 @@ TEST_CASE(
     "3a. finalizeEncounters — Accepted reply creates encounter with 2 "
     "participants") {
   /**
-   * SCENARIO: One accepted reply for encounter_id=1 with host=0 and invitee=1.
+   * SCENARIO: One accepted reply for host=0's encounter with invitee=1.
    * The finalized encounter should have both in its participants set.
    */
   auto tw = buildEncounterWorld(
@@ -1099,7 +1090,6 @@ TEST_CASE(
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterReply reply;
-  reply.encounter_id = 1;
   reply.host_id = 0;
   reply.invitee_id = 1;
   reply.venue_id = 100;
@@ -1119,7 +1109,7 @@ TEST_CASE(
 TEST_CASE(
     "3b. finalizeEncounters — All rejected replies produce no encounter") {
   /**
-   * SCENARIO: All replies for encounter_id=1 are rejected.
+   * SCENARIO: All replies for one encounter are rejected.
    * The attendees set will only contain the host (size 1),
    * so no CoordinatedEncounter should be created.
    */
@@ -1131,7 +1121,6 @@ TEST_CASE(
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterReply reply;
-  reply.encounter_id = 1;
   reply.host_id = 0;
   reply.invitee_id = 1;
   reply.venue_id = 100;
@@ -1164,7 +1153,6 @@ TEST_CASE(
   std::vector<EncounterReply> replies;
   for (int i = 1; i <= 3; ++i) {
     EncounterReply r;
-    r.encounter_id = 42;  // Same encounter!
     r.host_id = 0;
     r.invitee_id = i;
     r.venue_id = 100;
@@ -1181,7 +1169,7 @@ TEST_CASE(
   REQUIRE(finalized.size() == 1);
   CHECK(finalized[0].participants == std::vector<PersonId>{0, 1, 2, 3});
   CHECK(finalized[0].host_id == 0);
-  CHECK(finalized[0].encounter_id == 42);
+  CHECK(finalized[0].slot == 0);
 }
 
 TEST_CASE("3d. finalizeEncounters — venue_type_id is preserved from reply") {
@@ -1198,7 +1186,6 @@ TEST_CASE("3d. finalizeEncounters — venue_type_id is preserved from reply") {
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterReply reply;
-  reply.encounter_id = 1;
   reply.host_id = 0;
   reply.invitee_id = 1;
   reply.venue_id = -9999;
@@ -1278,9 +1265,9 @@ TEST_CASE(
     "friends are invited") {
   /**
    * A host who invites three friends in one slot is hosting one meeting.
-   * All proposals of that host and slot must carry one encounter id, and
-   * hosts must not share ids. Every finalized meeting then holds the host
-   * plus exactly the invitees who accepted.
+   * All proposals of that host and slot share one encounter key, and hosts
+   * never share a key. Every finalized meeting then holds the host plus
+   * exactly the invitees who accepted.
    */
   auto tw = buildEncounterWorld(
       6, 1, "pub", "friendships", "social_encounters", false, "", {"leisure"},
@@ -1295,18 +1282,18 @@ TEST_CASE(
   Steps::generateProposals(cem, 0, proposals, 0);
   REQUIRE(!proposals.empty());
 
-  std::map<std::pair<PersonId, int>, std::set<int>> ids_by_host_slot;
-  std::map<int, std::set<PersonId>> hosts_by_id;
+  std::map<std::pair<PersonId, int>, std::set<uint64_t>> keys_by_host_slot;
+  std::map<uint64_t, std::set<PersonId>> hosts_by_key;
   for (const auto& p : proposals) {
-    ids_by_host_slot[{p.host_id, p.slot}].insert(p.encounter_id);
-    hosts_by_id[p.encounter_id].insert(p.host_id);
+    keys_by_host_slot[{p.host_id, p.slot}].insert(encounterKey(p));
+    hosts_by_key[encounterKey(p)].insert(p.host_id);
   }
-  for (const auto& [key, ids] : ids_by_host_slot) {
-    INFO("host " << key.first << " slot " << key.second);
-    CHECK(ids.size() == 1);
+  for (const auto& [host_slot, keys] : keys_by_host_slot) {
+    INFO("host " << host_slot.first << " slot " << host_slot.second);
+    CHECK(keys.size() == 1);
   }
-  for (const auto& [id, hosts] : hosts_by_id) {
-    INFO("encounter id " << id);
+  for (const auto& [key, hosts] : hosts_by_key) {
+    INFO("encounter key " << key);
     CHECK(hosts.size() == 1);
   }
 
@@ -1414,7 +1401,7 @@ TEST_CASE("5a. Stress — No duplicate virtual venue IDs across proposals") {
 
   std::set<VenueId> venue_ids;
   for (const auto& p : proposals) {
-    INFO("Proposal " << p.encounter_id << " venue_id = " << p.venue_id);
+    INFO("Proposal of host " << p.host_id << " venue_id = " << p.venue_id);
     CHECK(p.venue_id < 0);
     CHECK(venue_ids.count(p.venue_id) == 0);  // No duplicates!
     venue_ids.insert(p.venue_id);
@@ -1456,7 +1443,7 @@ TEST_CASE(
   for (const auto& enc : finalized) {
     if (enc.participants.size() > 2) {
       overcrowded++;
-      std::cout << "WARNING: Encounter " << enc.encounter_id << " has "
+      std::cout << "WARNING: Encounter of host " << enc.host_id << " has "
                 << enc.participants.size() << " participants (max 2)"
                 << std::endl;
     }
@@ -1495,7 +1482,8 @@ TEST_CASE(
     CHECK(result.remote.empty());
     REQUIRE(result.hosted.size() == expected.size());
     for (size_t i = 0; i < expected.size(); ++i) {
-      CHECK(result.hosted[i].encounter_id == expected[i].encounter_id);
+      CHECK(result.hosted[i].encounter_type_id ==
+            expected[i].encounter_type_id);
       CHECK(result.hosted[i].host_id == expected[i].host_id);
       CHECK(result.hosted[i].venue_id == expected[i].venue_id);
       CHECK(result.hosted[i].slot == expected[i].slot);
@@ -1589,8 +1577,9 @@ TEST_CASE(
   Steps::finalizeEncounters(cem, replies, finalized);
 
   for (const auto& enc : finalized) {
-    INFO("Encounter " << enc.encounter_id << " at venue " << enc.venue_id
-                      << " has " << enc.participants.size() << " participants");
+    INFO("Encounter of host " << enc.host_id << " at venue " << enc.venue_id
+                              << " has " << enc.participants.size()
+                              << " participants");
     CHECK(enc.participants.size() <= 2);
     CHECK(enc.participants.size() >= 2);  // Must have host + at least 1 invitee
   }
@@ -2004,7 +1993,6 @@ TEST_CASE(
 
   // Create a finalized encounter
   CoordinatedEncounter enc;
-  enc.encounter_id = 100;
   enc.host_id = 0;
   enc.venue_id = -5000;
   enc.venue_type_id = 0;
@@ -2065,7 +2053,6 @@ TEST_CASE(
   policy_test::importApplicable(pm, tw.world.people[0], 1, PolicyMask{});
 
   CoordinatedEncounter enc;
-  enc.encounter_id = 200;
   enc.host_id = 0;
   enc.venue_id = -6000;
   enc.venue_type_id = 0;
@@ -2114,7 +2101,6 @@ TEST_CASE("7c. Policy — Lockdown blocks all encounter participants") {
   policy_test::importApplicable(pm, tw.world.people[1], PolicyMask{}, 1);
 
   CoordinatedEncounter enc;
-  enc.encounter_id = 300;
   enc.host_id = 0;
   enc.venue_id = -7000;
   enc.venue_type_id = 0;
@@ -2164,7 +2150,6 @@ TEST_CASE("7d. Policy — Lockdown with exemption allows exempted participant") 
   policy_test::importApplicable(pm, tw.world.people[1], PolicyMask{}, 1);
 
   CoordinatedEncounter enc;
-  enc.encounter_id = 400;
   enc.host_id = 0;
   enc.venue_id = -8000;
   enc.venue_type_id = 0;
@@ -2207,7 +2192,6 @@ TEST_CASE(
   policy_test::importApplicable(pm, tw.world.people[1], PolicyMask{}, 1);
 
   CoordinatedEncounter enc;
-  enc.encounter_id = 500;
   enc.host_id = 0;
   enc.venue_id = -9000;
   enc.venue_type_id = 0;
@@ -2255,7 +2239,6 @@ TEST_CASE("7f. Policy — Lockdown on one partner cancels 2-person encounter") {
   policy_test::importApplicable(pm, tw.world.people[1], PolicyMask{}, 0);
 
   CoordinatedEncounter enc;
-  enc.encounter_id = 600;
   enc.host_id = 0;
   enc.venue_id = -10000;
   enc.venue_type_id = 0;
@@ -2300,7 +2283,6 @@ TEST_CASE(
   policy_test::importApplicable(pm, tw.world.people[2], PolicyMask{}, 1);
 
   CoordinatedEncounter enc;
-  enc.encounter_id = 700;
   enc.host_id = 0;
   enc.venue_id = 100;  // Physical pub venue
   enc.venue_type_id = 2;
@@ -2352,7 +2334,6 @@ TEST_CASE(
   policy_test::importApplicable(pm, tw.world.people[1], PolicyMask{}, 0);
 
   CoordinatedEncounter enc;
-  enc.encounter_id = 800;
   enc.host_id = 0;
   enc.venue_id = -11000;
   enc.venue_type_id = 0;
@@ -2396,7 +2377,6 @@ TEST_CASE(
   // Construct a proposal with a bogus encounter_type_id (99) that
   // won't match any encounter definition
   EncounterProposal prop;
-  prop.encounter_id = 8888;
   prop.host_id = 0;
   prop.host_rank = 0;
   prop.invitee_id = 1;
@@ -2430,7 +2410,6 @@ TEST_CASE("6e. A reply is judged by the encounter that sent the proposal") {
   addScheduleToAll(tw, "open", {{"day", {"work", "residence"}}});
 
   EncounterProposal prop;
-  prop.encounter_id = 8889;
   prop.host_id = 0;
   prop.host_rank = 0;
   prop.invitee_id = 1;
@@ -2480,7 +2459,6 @@ TEST_CASE("7g. Venue gate — encounter at a gated pub is cancelled") {
   policy_test::importApplicable(pm, tw.world.people[1], PolicyMask{}, 1);
 
   CoordinatedEncounter enc;
-  enc.encounter_id = 700;
   enc.host_id = 0;
   enc.venue_id = 100;  // the pub
   enc.venue_type_id = 2;
@@ -2519,7 +2497,6 @@ TEST_CASE("7h. Venue gate — same policy, encounter at an ungated venue fires")
   policy_test::importApplicable(pm, tw.world.people[1], PolicyMask{}, 1);
 
   CoordinatedEncounter enc;
-  enc.encounter_id = 701;
   enc.host_id = 0;
   enc.venue_id = 0;  // host's home, venue type "home"
   enc.venue_type_id = 0;
@@ -2555,7 +2532,6 @@ TEST_CASE("7i. Venue gate — activity-only policy blocks as it always has") {
   policy_test::importApplicable(pm, tw.world.people[1], PolicyMask{}, 1);
 
   CoordinatedEncounter enc;
-  enc.encounter_id = 702;
   enc.host_id = 0;
   enc.venue_id = 0;
   enc.venue_type_id = 0;
@@ -2605,7 +2581,6 @@ TEST_CASE(
   policy_test::importApplicable(pm, tw.world.people[1], PolicyMask{}, 1);
 
   CoordinatedEncounter enc;
-  enc.encounter_id = 703;
   enc.host_id = 0;
   enc.venue_id = -5000;  // virtual: no venue
   enc.venue_type_id = static_cast<uint8_t>(
@@ -2642,7 +2617,6 @@ TEST_CASE("7k. Venue gate — a physical encounter gates on its own venue type")
   policy_test::importApplicable(pm, tw.world.people[1], PolicyMask{}, 1);
 
   CoordinatedEncounter enc;
-  enc.encounter_id = 704;
   enc.host_id = 0;
   enc.venue_id = 999;  // not in this rank's world
   enc.venue_type_id = static_cast<uint8_t>(tw.world.getVenueTypeIndex("pub"));
@@ -2698,7 +2672,6 @@ TEST_CASE("7l. Eligibility asks the policy question and pins nobody") {
   traveller.schedule_hop = ScheduleHop::begin(kHoppedSchedule, kReturnSchedule);
 
   CoordinatedEncounter enc;
-  enc.encounter_id = 705;
   enc.host_id = 0;
   enc.venue_id = 100;
   enc.venue_type_id = static_cast<uint8_t>(tw.world.getVenueTypeIndex("pub"));
@@ -2740,7 +2713,6 @@ TEST_CASE("7m. Eligibility latches no compliance decision") {
   policy_test::importApplicable(pm, tw.world.people[1], PolicyMask{}, 1);
 
   CoordinatedEncounter enc;
-  enc.encounter_id = 706;
   enc.host_id = 0;
   enc.venue_id = 100;
   enc.venue_type_id = static_cast<uint8_t>(tw.world.getVenueTypeIndex("pub"));
@@ -2950,7 +2922,6 @@ TEST_CASE(
 
   // First proposal: Host 0 invites Person 1 at slot 0
   EncounterProposal prop1;
-  prop1.encounter_id = 1;
   prop1.host_id = 0;
   prop1.host_rank = 0;
   prop1.invitee_id = 1;
@@ -2962,7 +2933,6 @@ TEST_CASE(
 
   // Second proposal: Host 2 invites Person 1 at same slot 0
   EncounterProposal prop2;
-  prop2.encounter_id = 2;
   prop2.host_id = 2;
   prop2.host_rank = 0;
   prop2.invitee_id = 1;
@@ -3234,7 +3204,6 @@ TEST_CASE(
 
   // Create a proposal targeting a non-existent person (simulating remote)
   EncounterProposal prop;
-  prop.encounter_id = 999;
   prop.host_id = 0;
   prop.host_rank = 0;
   prop.invitee_id = 9999;  // Does not exist locally
@@ -3250,7 +3219,7 @@ TEST_CASE(
 
   REQUIRE(replies.size() == 1);
   CHECK(replies[0].status == ReplyStatus::REJECTED_NOT_FOUND);
-  CHECK(replies[0].encounter_id == 999);
+  CHECK(replies[0].slot == 0);
   CHECK(replies[0].host_id == 0);
   CHECK(replies[0].invitee_id == 9999);
 }
@@ -3273,7 +3242,6 @@ TEST_CASE(
 
   // Create a proposal where host_rank differs from the processing rank
   EncounterProposal prop;
-  prop.encounter_id = 500;
   prop.host_id = 0;
   prop.host_rank = 3;   // Host is on rank 3
   prop.invitee_id = 1;  // Local person
@@ -3291,7 +3259,7 @@ TEST_CASE(
   // The reply must preserve host_id so routing can use getPersonRank(host_id)
   CHECK(replies[0].host_id == 0);
   CHECK(replies[0].invitee_id == 1);
-  CHECK(replies[0].encounter_id == 500);
+  CHECK(encounterKey(replies[0]) == encounterKey(prop));
   // Status should be ACCEPTED (person 1 exists, is alive, schedule compatible)
   CHECK(replies[0].status == ReplyStatus::ACCEPTED);
 }
@@ -3314,7 +3282,6 @@ TEST_CASE(
 
   // Create proposals: host=0 invites person 1 (local) and person 8888 (remote)
   EncounterProposal prop1;
-  prop1.encounter_id = 700;
   prop1.host_id = 0;
   prop1.host_rank = 0;
   prop1.invitee_id = 1;
@@ -3331,7 +3298,6 @@ TEST_CASE(
 
   // Simulate a remote reply (accepted) from the "remote" invitee
   EncounterReply remote_reply;
-  remote_reply.encounter_id = 700;
   remote_reply.host_id = 0;
   remote_reply.invitee_id = 8888;
   remote_reply.venue_id = 100;
@@ -3374,7 +3340,6 @@ TEST_CASE(
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal prop;
-  prop.encounter_id = 800;
   prop.host_id = 5000;  // Remote host
   prop.host_rank = 2;
   prop.invitee_id = 1;  // Dead local person
@@ -3390,7 +3355,6 @@ TEST_CASE(
 
   REQUIRE(replies.size() == 1);
   CHECK(replies[0].status == ReplyStatus::REJECTED_DEAD);
-  CHECK(replies[0].encounter_id == 800);
   CHECK(replies[0].invitee_id == 1);
 }
 
@@ -3782,7 +3746,6 @@ TEST_CASE(
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal p1{};
-  p1.encounter_id = 1;
   p1.host_id = 0;
   p1.invitee_id = 1;
   p1.venue_id = 100;
@@ -3791,7 +3754,6 @@ TEST_CASE(
   p1.encounter_type_id = 0;
 
   EncounterProposal p2 = p1;
-  p2.encounter_id = 2;
   p2.host_id = 2;
   p2.slot = 1;  // different slot
 
@@ -3815,7 +3777,6 @@ TEST_CASE(
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal p{};
-  p.encounter_id = 1;
   p.host_id = 0;
   p.invitee_id = 1;
   p.venue_id = 100;
@@ -3831,7 +3792,6 @@ TEST_CASE(
   Steps::resetDaily(cem);
 
   EncounterProposal p2 = p;
-  p2.encounter_id = 2;  // new encounter, same invitee, same slot
   std::vector<EncounterReply> replies_day1;
   Steps::processProposals(cem, {p2}, {p2}, replies_day1, 0);
   REQUIRE(replies_day1.size() == 1);
@@ -3966,7 +3926,6 @@ TEST_CASE("9c. Eligibility reads the instance, not the def") {
   const uint8_t unregistered_encounter_type = 7;
 
   CoordinatedEncounter enc;
-  enc.encounter_id = 900;
   enc.host_id = 0;
   enc.venue_id = makeVirtualVenueId(0);
   // Aliases the "pub" venue type on purpose: for a virtual encounter this
@@ -4007,7 +3966,6 @@ TEST_CASE("9d. A virtual encounter carrying an unresolvable type never gates") {
   policy_test::importApplicable(pm, tw.world.people[1], PolicyMask{}, 1);
 
   CoordinatedEncounter enc;
-  enc.encounter_id = 901;
   enc.host_id = 1;
   enc.venue_id = makeVirtualVenueId(1);
   enc.venue_type_id = kUnknownVenueTypeId;
@@ -4350,7 +4308,6 @@ TEST_CASE("Invitee-only activity - lets the invitee accept") {
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal prop;
-  prop.encounter_id = 1;
   prop.host_id = 0;
   prop.host_rank = 0;
   prop.invitee_id = 1;
@@ -4434,7 +4391,6 @@ TEST_CASE("11a. someone still visiting neither proposes nor accepts") {
   }
 
   EncounterProposal prop;
-  prop.encounter_id = 1;
   prop.host_id = 0;
   prop.invitee_id = 1;
   prop.venue_id = 100;
@@ -4455,7 +4411,6 @@ TEST_CASE("11b. accepting a visit takes the later slots it covers") {
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal early;
-  early.encounter_id = 1;
   early.host_id = 0;
   early.invitee_id = 1;
   early.venue_id = 100;
@@ -4464,7 +4419,6 @@ TEST_CASE("11b. accepting a visit takes the later slots it covers") {
   early.encounter_type_id =
       tw.config.coordinated_encounters.plan().types()[0].type_id;
   EncounterProposal late = early;
-  late.encounter_id = 2;
   late.slot = 1;
 
   std::vector<EncounterReply> replies;
@@ -4483,7 +4437,6 @@ TEST_CASE("11c. a visit after the current one ends is blocked in full") {
   CoordinatedEncounterManager cem(tw.world, tw.config, 0);
 
   EncounterProposal late;
-  late.encounter_id = 1;
   late.host_id = 0;
   late.invitee_id = 1;
   late.venue_id = 100;
@@ -4492,7 +4445,6 @@ TEST_CASE("11c. a visit after the current one ends is blocked in full") {
   late.encounter_type_id =
       tw.config.coordinated_encounters.plan().types()[0].type_id;
   EncounterProposal night = late;
-  night.encounter_id = 2;
   night.slot = 2;
 
   std::vector<EncounterReply> replies;
@@ -4509,68 +4461,87 @@ TEST_CASE("11c. a visit after the current one ends is blocked in full") {
 #include "simulation/encounters/daily_agenda.h"
 
 namespace {
-CoordinatedEncounter agendaEncounter(int encounter_id, PersonId host, int slot,
+constexpr uint64_t kAgendaSeed = 42;
+
+CoordinatedEncounter agendaEncounter(PersonId host, uint8_t type, int slot,
                                      std::vector<PersonId> participants) {
   CoordinatedEncounter enc{};
-  enc.encounter_id = encounter_id;
   enc.host_id = host;
+  enc.encounter_type_id = type;
   enc.slot = slot;
   enc.participants = std::move(participants);
   return enc;
 }
 
-std::vector<std::pair<int, PersonId>> agendaKeys(
+std::vector<uint64_t> agendaKeys(
     const std::vector<CoordinatedEncounter>& encounters) {
-  std::vector<std::pair<int, PersonId>> keys;
-  for (const auto& e : encounters) keys.emplace_back(e.encounter_id, e.host_id);
+  std::vector<uint64_t> keys;
+  for (const auto& e : encounters) keys.push_back(encounterKey(e));
+  return keys;
+}
+
+std::vector<uint64_t> inClashOrder(std::vector<uint64_t> keys) {
+  std::sort(keys.begin(), keys.end(), EncounterClashOrder{kAgendaSeed});
   return keys;
 }
 }  // namespace
 
-TEST_CASE("Daily agenda orders each slot by (encounter_id, host_id)") {
+TEST_CASE("Daily agenda orders each slot in clash order") {
   // Arrival order does not matter: under MPI the remote encounters are
-  // appended after the local ones. Equal encounter_ids (a hash collision)
-  // fall back to the host.
-  const auto agenda = june::encounters::DailyAgenda::build({
-      agendaEncounter(30, 1, 0, {1, 2}),
-      agendaEncounter(10, 7, 0, {3, 7}),
-      agendaEncounter(10, 4, 0, {4, 5}),
-      agendaEncounter(20, 9, 2, {8, 9}),
-      agendaEncounter(5, 6, 2, {6, 10}),
-  });
-  using Keys = std::vector<std::pair<int, PersonId>>;
-  CHECK(agendaKeys(agenda.slot(0)) == Keys{{10, 4}, {10, 7}, {30, 1}});
+  // appended after the local ones.
+  std::vector<CoordinatedEncounter> encounters = {
+      agendaEncounter(1, 0, 0, {1, 2}), agendaEncounter(7, 0, 0, {3, 7}),
+      agendaEncounter(4, 0, 0, {4, 5}), agendaEncounter(4, 1, 0, {4, 6}),
+      agendaEncounter(9, 0, 2, {8, 9}), agendaEncounter(6, 0, 2, {6, 10}),
+  };
+  const auto agenda =
+      june::encounters::DailyAgenda::build(encounters, kAgendaSeed);
+  std::reverse(encounters.begin(), encounters.end());
+  const auto reversed =
+      june::encounters::DailyAgenda::build(encounters, kAgendaSeed);
+
+  const std::vector<uint64_t> slot0 =
+      inClashOrder({encounterKey(1, 0, 0), encounterKey(7, 0, 0),
+                    encounterKey(4, 0, 0), encounterKey(4, 0, 1)});
+  const std::vector<uint64_t> slot2 =
+      inClashOrder({encounterKey(9, 2, 0), encounterKey(6, 2, 0)});
+  CHECK(agendaKeys(agenda.slot(0)) == slot0);
+  CHECK(agendaKeys(reversed.slot(0)) == slot0);
   CHECK(agenda.slot(1).empty());
-  CHECK(agendaKeys(agenda.slot(2)) == Keys{{5, 6}, {20, 9}});
+  CHECK(agendaKeys(agenda.slot(2)) == slot2);
+  CHECK(agendaKeys(reversed.slot(2)) == slot2);
   CHECK(agenda.slot(3).empty());
   CHECK(agenda.slot(-1).empty());
-  CHECK(agenda.size() == 5);
+  CHECK(agenda.size() == 6);
 }
 
 TEST_CASE(
-    "Daily agenda keeps the lowest of encounters with one participant "
-    "list in one slot") {
-  // A mutual pair: A->B and B->A both accepted in slot 1. Only the lowest
-  // (encounter_id, host_id) survives; the same pair in another slot, or a
-  // different list in the same slot, is a different encounter.
-  const auto agenda = june::encounters::DailyAgenda::build({
-      agendaEncounter(50, 2, 1, {1, 2}),
-      agendaEncounter(40, 1, 1, {1, 2}),
-      agendaEncounter(40, 2, 1, {1, 2}),  // same id, higher host: dropped
-      agendaEncounter(60, 1, 0, {1, 2}),
-      agendaEncounter(70, 1, 1, {1, 2, 3}),
-  });
-  using Keys = std::vector<std::pair<int, PersonId>>;
-  CHECK(agendaKeys(agenda.slot(0)) == Keys{{60, 1}});
-  CHECK(agendaKeys(agenda.slot(1)) == Keys{{40, 1}, {70, 1}});
-  CHECK(agenda.slot(1)[0].participants == std::vector<PersonId>{1, 2});
+    "Daily agenda keeps the first in clash order of encounters with one "
+    "participant list in one slot") {
+  // A mutual pair: A->B and B->A both accepted in slot 1. Only the first in
+  // clash order survives; the same pair in another slot, or a different list
+  // in the same slot, is a different encounter.
+  const auto agenda = june::encounters::DailyAgenda::build(
+      {
+          agendaEncounter(2, 0, 1, {1, 2}),
+          agendaEncounter(1, 0, 1, {1, 2}),
+          agendaEncounter(1, 0, 0, {1, 2}),
+          agendaEncounter(1, 1, 1, {1, 2, 3}),
+      },
+      kAgendaSeed);
+  const uint64_t mutual_kept =
+      inClashOrder({encounterKey(2, 1, 0), encounterKey(1, 1, 0)}).front();
+  CHECK(agendaKeys(agenda.slot(0)) == std::vector{encounterKey(1, 0, 0)});
+  CHECK(agendaKeys(agenda.slot(1)) ==
+        inClashOrder({mutual_kept, encounterKey(1, 1, 1)}));
+  CHECK(agenda.size() == 3);
 }
 
 TEST_CASE("An empty daily agenda has no encounters in any slot") {
   const june::encounters::DailyAgenda agenda;
   CHECK(agenda.slot(0).empty());
   CHECK(agenda.size() == 0);
-  CHECK(june::encounters::DailyAgenda::build({}).size() == 0);
+  CHECK(june::encounters::DailyAgenda::build({}, kAgendaSeed).size() == 0);
 }
 
 // A host's slots are tracked in a 64-bit mask. A longer day must stop the run

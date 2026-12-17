@@ -26,9 +26,8 @@ using june::domain_comm_detail::unpackField;
 // derived from it (see WireRecord in domain_communicator_detail.h) instead
 // of being hand-listed separately in each of those three places.
 constexpr auto kProposalWire = makeWireRecord(
-    &june::EncounterProposal::encounter_id, &june::EncounterProposal::host_id,
-    &june::EncounterProposal::host_rank, &june::EncounterProposal::invitee_id,
-    &june::EncounterProposal::venue_id,
+    &june::EncounterProposal::host_id, &june::EncounterProposal::host_rank,
+    &june::EncounterProposal::invitee_id, &june::EncounterProposal::venue_id,
     &june::EncounterProposal::venue_owner_rank,
     &june::EncounterProposal::venue_type_id, &june::EncounterProposal::slot,
     &june::EncounterProposal::encounter_type_id);
@@ -38,7 +37,7 @@ constexpr int PROPOSAL_WIRE_SIZE = kProposalWire.size();
 // (a same-or-smaller field could land in trailing padding unnoticed), but
 // catches the common case. If this fires, update kProposalWire and the
 // literal below together.
-static_assert(sizeof(june::EncounterProposal) == 36,
+static_assert(sizeof(june::EncounterProposal) == 32,
               "EncounterProposal size changed - check kProposalWire covers "
               "every field, then update this literal");
 
@@ -54,15 +53,14 @@ const char* unpackProposal(const char* ptr, june::EncounterProposal& p) {
 // deliberately narrowed to a fixed uint8_t rather than memcpy'd directly, so
 // it stays outside WireRecord and is transcoded manually below.
 constexpr auto kReplyWire = makeWireRecord(
-    &june::EncounterReply::encounter_id, &june::EncounterReply::host_id,
-    &june::EncounterReply::invitee_id, &june::EncounterReply::venue_id,
-    &june::EncounterReply::venue_type_id, &june::EncounterReply::slot,
-    &june::EncounterReply::encounter_type_id);
+    &june::EncounterReply::host_id, &june::EncounterReply::invitee_id,
+    &june::EncounterReply::venue_id, &june::EncounterReply::venue_type_id,
+    &june::EncounterReply::slot, &june::EncounterReply::encounter_type_id);
 constexpr int REPLY_WIRE_SIZE = kReplyWire.size() + sizeof(uint8_t);
 // Tripwire: EncounterReply is all-scalar (kReplyWire's fields plus the
 // status enum packed manually below), so sizeof is a proxy for drift. Same
 // caveat as PROPOSAL_WIRE_SIZE's tripwire above.
-static_assert(sizeof(june::EncounterReply) == 28,
+static_assert(sizeof(june::EncounterReply) == 24,
               "EncounterReply size changed - check kReplyWire (+ status_byte) "
               "covers every field, then update this literal");
 
@@ -94,7 +92,6 @@ static_assert(kInfectionWire.size() == 25,
 // variable-length participants tail are appended manually around this (see
 // packFinalizedLocal / unpackFinalizedFromRank).
 constexpr auto kFinalizedWire = makeWireRecord(
-    &june::CoordinatedEncounter::encounter_id,
     &june::CoordinatedEncounter::host_id, &june::CoordinatedEncounter::venue_id,
     &june::CoordinatedEncounter::venue_type_id,
     &june::CoordinatedEncounter::slot,
@@ -141,7 +138,6 @@ const char* unpackReply(const char* ptr, june::EncounterReply& r) {
 // (0x3FF00000 etc.), loose enough not to accuse legitimate values.
 std::string validateProposal(const june::EncounterProposal& p, int num_ranks,
                              size_t num_encounter_types) {
-  if (p.encounter_id < 0) return "encounter_id < 0";
   if (p.host_id < 0) return "host_id < 0";
   if (p.host_rank < 0 || p.host_rank >= num_ranks)
     return "host_rank out of [0,num_ranks)";
@@ -158,7 +154,6 @@ std::string validateProposal(const june::EncounterProposal& p, int num_ranks,
 
 std::string validateReply(const june::EncounterReply& r,
                           size_t num_encounter_types) {
-  if (r.encounter_id < 0) return "encounter_id < 0";
   if (r.host_id < 0) return "host_id < 0";
   if (r.invitee_id < 0) return "invitee_id < 0";
   if (r.venue_type_id < 0 || r.venue_type_id >= 256)
@@ -172,17 +167,17 @@ std::string validateReply(const june::EncounterReply& r,
 }
 
 void dumpProposal(std::ostream& os, const june::EncounterProposal& p) {
-  os << "{encounter_id=" << p.encounter_id << " host_id=" << p.host_id
-     << " host_rank=" << p.host_rank << " invitee_id=" << p.invitee_id
-     << " venue_id=" << p.venue_id << " venue_owner_rank=" << p.venue_owner_rank
+  os << "{host_id=" << p.host_id << " host_rank=" << p.host_rank
+     << " invitee_id=" << p.invitee_id << " venue_id=" << p.venue_id
+     << " venue_owner_rank=" << p.venue_owner_rank
      << " venue_type_id=" << p.venue_type_id << " slot=" << p.slot
      << " encounter_type_id=" << static_cast<int>(p.encounter_type_id) << "}";
 }
 
 void dumpReply(std::ostream& os, const june::EncounterReply& r) {
-  os << "{encounter_id=" << r.encounter_id << " host_id=" << r.host_id
-     << " invitee_id=" << r.invitee_id << " venue_id=" << r.venue_id
-     << " venue_type_id=" << r.venue_type_id << " slot=" << r.slot
+  os << "{host_id=" << r.host_id << " invitee_id=" << r.invitee_id
+     << " venue_id=" << r.venue_id << " venue_type_id=" << r.venue_type_id
+     << " slot=" << r.slot
      << " encounter_type_id=" << static_cast<int>(r.encounter_type_id)
      << " status=" << static_cast<int>(r.status) << "}";
 }

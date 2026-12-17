@@ -26,10 +26,8 @@ struct EncounterRecord {
 };
 
 // An encounter that met its threshold this slot, with everyone who was
-// eligible for it on every rank, sorted. It is its host and its id: two hosts'
-// encounters can share an id.
+// eligible for it on every rank, sorted. It is its host, type and slot.
 struct InjectedEncounter {
-  int32_t id = 0;
   PersonId host = -1;
   uint8_t type = 0;
   uint8_t slot = 0;
@@ -45,12 +43,12 @@ struct FollowerPlacement {
 // The records of one slot, from where people finally are. A person an
 // encounter stamped who a follow rule then moved is not an attendee. A follower
 // whose root host is an attendee is one, of that encounter only. A person who
-// two encounters of the slot both asked belongs to the later one in (id, host)
-// order, as in the injection. Records with fewer than two people are left out.
-// Sorted by the first attendee.
+// two encounters of the slot both asked belongs to the later one in the clash
+// order for random_seed, as in the injection. Records with fewer than two
+// people are left out. Sorted by the first attendee.
 std::vector<EncounterRecord> attendanceRecords(
     int32_t day, const std::vector<InjectedEncounter>& injected,
-    const std::vector<FollowerPlacement>& placed);
+    const std::vector<FollowerPlacement>& placed, uint64_t random_seed);
 
 // Puts records in a fixed order and drops repeats. Ranks that held the same
 // encounter produce equal records, so this is how copies are merged.

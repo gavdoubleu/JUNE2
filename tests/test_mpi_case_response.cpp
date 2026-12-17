@@ -508,9 +508,8 @@ TEST_CASE("Routine testing with same_day reaches everyone on the first day") {
   }
 }
 
-// Two encounters can share an encounter_id: it is a 31-bit hash, and a day
-// holds about 700k encounters. An encounter is its host and its id, so the
-// exchange must never add one encounter's people to another's.
+// Two encounters of one slot and type differ only by host. The exchange must
+// never add one encounter's people to another's.
 namespace {
 
 // People 0 to 59, each on rank id % size
@@ -524,10 +523,9 @@ WorldState spreadWorld() {
   return world;
 }
 
-CoordinatedEncounter encounterOf(int id, PersonId host,
+CoordinatedEncounter encounterOf(PersonId host,
                                  std::vector<PersonId> participants) {
   CoordinatedEncounter enc{};
-  enc.encounter_id = id;
   enc.host_id = host;
   enc.participants = std::move(participants);
   return enc;
@@ -574,12 +572,12 @@ int countFor(const Slot& slot, const encounters::GlobalEligibility& global,
 
 }  // namespace
 
-TEST_CASE("Two cross rank encounters that share an id keep their own people") {
+TEST_CASE("Two cross rank encounters of one slot keep their own people") {
   // Host 0 needs all of 0 to 5. Host 6 needs four of 6, 7 and 8, so it falls
   // short. Merged, nine would be eligible for each and both would go ahead.
   const WorldState world = spreadWorld();
-  const Slot slot = holdHere(world, {{encounterOf(7, 0, {0, 1, 2, 3, 4, 5}), 6},
-                                     {encounterOf(7, 6, {6, 7, 8}), 4}});
+  const Slot slot = holdHere(world, {{encounterOf(0, {0, 1, 2, 3, 4, 5}), 6},
+                                     {encounterOf(6, {6, 7, 8}), 4}});
 
   for (const bool want_ids : {false, true}) {
     const auto global = encounters::exchangeGlobalEligibility(
@@ -601,13 +599,13 @@ TEST_CASE("Two cross rank encounters that share an id keep their own people") {
   }
 }
 
-TEST_CASE("An encounter on one rank ignores a cross rank one with its id") {
+TEST_CASE("An encounter on one rank ignores a cross rank one of its slot") {
   // Host 30's people are all on rank 0 at one, two or three ranks, so it is
   // not exchanged. It must still be judged on its own three, not on the six
-  // the exchange reports for host 0's encounter with the same id.
+  // the exchange reports for host 0's encounter of the same slot and type.
   const WorldState world = spreadWorld();
-  const Slot slot = holdHere(world, {{encounterOf(7, 0, {0, 1, 2, 3, 4, 5}), 6},
-                                     {encounterOf(7, 30, {30, 36, 42}), 4}});
+  const Slot slot = holdHere(world, {{encounterOf(0, {0, 1, 2, 3, 4, 5}), 6},
+                                     {encounterOf(30, {30, 36, 42}), 4}});
 
   for (const bool want_ids : {false, true}) {
     const auto global = encounters::exchangeGlobalEligibility(
@@ -636,7 +634,6 @@ TEST_CASE("A cross rank encounter meets its threshold on the global count") {
   }
   world.buildIndices();
   CoordinatedEncounter enc{};
-  enc.encounter_id = 7;
   enc.participants = {0, 1, 2, 3, 4, 5};
   encounters::EncounterEligibility ee;
   ee.encounter_idx = 0;
@@ -659,8 +656,8 @@ TEST_CASE("A cross rank encounter meets its threshold on the global count") {
       encounters::exchangeGlobalEligibility({ee}, {enc}, world, true, true);
   CHECK(encounters::eligibleCountOnEveryRank(ee, enc, on) == 6);
   if (spread) {
-    REQUIRE(on.ids.count(encounters::keyOf(enc)) == 1);
-    CHECK(on.ids.at(encounters::keyOf(enc)) ==
+    REQUIRE(on.ids.count(encounterKey(enc)) == 1);
+    CHECK(on.ids.at(encounterKey(enc)) ==
           std::vector<PersonId>{0, 1, 2, 3, 4, 5});
   }
   const auto going = encounters::goingAhead({ee}, {enc}, world, on.ids);

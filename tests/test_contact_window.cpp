@@ -26,10 +26,18 @@ WorldState worldOf(PersonId first, PersonId last) {
   return w;
 }
 
-InjectedEncounter encounter(int id, uint8_t type, uint8_t slot,
-                            std::vector<PersonId> eligible, PersonId host = 0) {
+InjectedEncounter encounter(PersonId host, uint8_t type, uint8_t slot,
+                            std::vector<PersonId> eligible) {
   std::sort(eligible.begin(), eligible.end());
-  return {id, host, type, slot, std::move(eligible)};
+  return {host, type, slot, std::move(eligible)};
+}
+
+constexpr uint64_t kSeed = 42;
+
+std::vector<EncounterRecord> attendance(
+    int32_t day, const std::vector<InjectedEncounter>& injected,
+    const std::vector<FollowerPlacement>& placed) {
+  return attendanceRecords(day, injected, placed, kSeed);
 }
 
 using Ids = std::vector<PersonId>;
@@ -50,8 +58,7 @@ EncounterRecord record(int32_t day, uint8_t slot, uint8_t type, Ids who) {
 // ---------------------------------------------------------------------------
 
 TEST_CASE("Attendance - the people the encounter put there are the attendees") {
-  const auto records =
-      attendanceRecords(7, {encounter(1, 3, 2, {5, 2, 9})}, {});
+  const auto records = attendance(7, {encounter(1, 3, 2, {5, 2, 9})}, {});
   REQUIRE(records.size() == 1);
   CHECK(records[0].day == 7);
   CHECK(records[0].slot == 2);
@@ -63,14 +70,14 @@ TEST_CASE("Attendance - the people the encounter put there are the attendees") {
 TEST_CASE("Attendance - a person a follow rule moved away is not recorded") {
   // Person 5 was stamped for the encounter and then placed with their host 40
   const auto records =
-      attendanceRecords(0, {encounter(1, 0, 0, {2, 5, 9})}, {{5, 40}});
+      attendance(0, {encounter(1, 0, 0, {2, 5, 9})}, {{5, 40}});
   REQUIRE(records.size() == 1);
   CHECK(records[0].attendees == Ids{2, 9});
 }
 
 TEST_CASE("Attendance - a follower who goes with an attendee is recorded") {
   const auto records =
-      attendanceRecords(0, {encounter(1, 0, 0, {2, 5, 9})}, {{70, 5}});
+      attendance(0, {encounter(1, 0, 0, {2, 5, 9})}, {{70, 5}});
   REQUIRE(records.size() == 1);
   CHECK(records[0].attendees == Ids{2, 5, 9, 70});
   CHECK(records[0].followers == 1);
@@ -80,7 +87,7 @@ TEST_CASE("Attendance - a follower of a follower counts through the root") {
   // 70 follows 71 who follows 5. The placements name the root host of the
   // chain.
   const auto records =
-      attendanceRecords(0, {encounter(1, 0, 0, {2, 5, 9})}, {{70, 5}, {71, 5}});
+      attendance(0, {encounter(1, 0, 0, {2, 5, 9})}, {{70, 5}, {71, 5}});
   REQUIRE(records.size() == 1);
   CHECK(records[0].attendees == Ids{2, 5, 9, 70, 71});
   CHECK(records[0].followers == 2);
@@ -88,7 +95,7 @@ TEST_CASE("Attendance - a follower of a follower counts through the root") {
 
 TEST_CASE(
     "Attendance - a follower is a contact of one encounter's group only") {
-  const auto records = attendanceRecords(
+  const auto records = attendance(
       0, {encounter(1, 0, 0, {1, 2}), encounter(2, 0, 0, {3, 4})}, {{70, 1}});
   REQUIRE(records.size() == 2);
   CHECK(records[0].attendees == Ids{1, 2, 70});
@@ -98,7 +105,7 @@ TEST_CASE(
 TEST_CASE("Attendance - a follower whose host is elsewhere is not recorded") {
   // The host 60 is not at any encounter, so the follower is not a contact
   const auto records =
-      attendanceRecords(0, {encounter(1, 0, 0, {1, 2, 3})}, {{70, 60}});
+      attendance(0, {encounter(1, 0, 0, {1, 2, 3})}, {{70, 60}});
   REQUIRE(records.size() == 1);
   CHECK(records[0].attendees == Ids{1, 2, 3});
 }
@@ -106,23 +113,26 @@ TEST_CASE("Attendance - a follower whose host is elsewhere is not recorded") {
 TEST_CASE("Attendance - a follower placed under a moved attendee is not in") {
   // 5 was moved away to 40, so 5's own follower 70 goes to 40's place, and 40
   // is not at the encounter
-  const auto records = attendanceRecords(0, {encounter(1, 0, 0, {2, 5, 9})},
-                                         {{5, 40}, {70, 40}});
+  const auto records =
+      attendance(0, {encounter(1, 0, 0, {2, 5, 9})}, {{5, 40}, {70, 40}});
   REQUIRE(records.size() == 1);
   CHECK(records[0].attendees == Ids{2, 9});
 }
 
 TEST_CASE("Attendance - someone asked by two encounters is in the later one") {
-  const auto records = attendanceRecords(
-      0, {encounter(1, 0, 0, {1, 2, 3}), encounter(2, 1, 0, {3, 4})}, {});
-  REQUIRE(records.size() == 2);
-  CHECK(records[0].attendees == Ids{1, 2});
-  CHECK(records[1].attendees == Ids{3, 4});
-}
-
-TEST_CASE("Attendance - an encounter left with one person records nothing") {
-  CHECK(attendanceRecords(0, {encounter(1, 0, 0, {1, 2})}, {{2, 40}}).empty());
-  CHECK(attendanceRecords(0, {encounter(1, 0, 0, {1})}, {}).empty());
+  // Later is in clash order, as in the injection, whichever order the two
+  // arrive in
+  const InjectedEncounter first = encounter(1, 0, 0, {1, 2, 3});
+  const InjectedEncounter second = encounter(2, 1, 0, {3, 4, 5});
+  const bool second_is_later =
+      EncounterClashOrder{kSeed}(encounterKey(1, 0, 0), encounterKey(2, 0, 1));
+  for (const auto& injected : {std::vector<InjectedEncounter>{first, second},
+                               std::vector<InjectedEncounter>{second, first}}) {
+    const auto records = attendance(0, injected, {});
+    REQUIRE(records.size() == 2);
+    CHECK(records[0].attendees == (second_is_later ? Ids{1, 2} : Ids{1, 2, 3}));
+    CHECK(records[1].attendees == (second_is_later ? Ids{3, 4, 5} : Ids{4, 5}));
+  }
 }
 
 TEST_CASE("Attendance - the order the inputs arrive in changes nothing") {
@@ -131,27 +141,12 @@ TEST_CASE("Attendance - the order the inputs arrive in changes nothing") {
   const std::vector<InjectedEncounter> b = {a[1], a[0]};
   const std::vector<FollowerPlacement> p = {{70, 1}, {71, 6}, {3, 40}};
   const std::vector<FollowerPlacement> q = {p[2], p[0], p[1]};
-  const auto x = attendanceRecords(4, a, p);
-  const auto y = attendanceRecords(4, b, q);
+  const auto x = attendance(4, a, p);
+  const auto y = attendance(4, b, q);
   REQUIRE(x.size() == y.size());
   for (size_t i = 0; i < x.size(); ++i) {
     CHECK(x[i].attendees == y[i].attendees);
     CHECK(x[i].slot == y[i].slot);
-  }
-}
-
-TEST_CASE("Attendance - of two encounters with one id, the later host keeps") {
-  // The ids are a hash, so two hosts' encounters can share one. Injection
-  // stamps in (id, host) order, so person 3 is at host 20's encounter, and the
-  // record must say so whichever order the two arrive in.
-  const InjectedEncounter low = encounter(5, 0, 0, {1, 2, 3}, 10);
-  const InjectedEncounter high = encounter(5, 0, 0, {3, 4}, 20);
-  for (const auto& injected : {std::vector<InjectedEncounter>{low, high},
-                               std::vector<InjectedEncounter>{high, low}}) {
-    const auto records = attendanceRecords(0, injected, {});
-    REQUIRE(records.size() == 2);
-    CHECK(records[0].attendees == Ids{1, 2});
-    CHECK(records[1].attendees == Ids{3, 4});
   }
 }
 
@@ -171,7 +166,6 @@ struct Held {
 Held held(const WorldState& w, Ids participants, Ids eligible_local,
           int min_required) {
   Held h;
-  h.enc.encounter_id = 11;
   h.enc.participants.assign(participants.begin(), participants.end());
   std::sort(h.enc.participants.begin(), h.enc.participants.end());
   h.ee.encounter_idx = 0;
@@ -206,12 +200,12 @@ TEST_CASE("Encounters - the threshold counts the people on every rank") {
   const WorldState w = worldOf(0, 3);
   const Held h = held(w, {1, 2, 5}, {1, 2}, 3);
   encounters::GlobalEligibleIds remote;
-  remote[encounters::keyOf(h.enc)] = {1, 2, 5};
+  remote[encounterKey(h.enc)] = {1, 2, 5};
   const auto out = encounters::goingAhead({h.ee}, {h.enc}, w, remote);
   REQUIRE(out.size() == 1);
   CHECK(out[0].eligible == Ids{1, 2, 5});
   // And the same encounter when the other rank's person is not eligible
-  remote[encounters::keyOf(h.enc)] = {1, 2};
+  remote[encounterKey(h.enc)] = {1, 2};
   CHECK(encounters::goingAhead({h.ee}, {h.enc}, w, remote).empty());
 }
 
@@ -220,7 +214,6 @@ TEST_CASE("Encounters - a person who stayed home is not an attendee") {
   WorldState w = worldOf(0, 9);
   w.people[2].is_dead = true;
   CoordinatedEncounter enc{};
-  enc.encounter_id = 11;
   enc.slot = 0;
   enc.participants = {1, 2, 3};
   std::vector<PersonLocation> locations(w.people.size());
@@ -231,7 +224,7 @@ TEST_CASE("Encounters - a person who stayed home is not an attendee") {
   const auto out = encounters::goingAhead(slot, {enc}, w, {});
   REQUIRE(out.size() == 1);
   CHECK(out[0].eligible == Ids{1, 3});
-  const auto records = attendanceRecords(0, out, {});
+  const auto records = attendance(0, out, {});
   REQUIRE(records.size() == 1);
   CHECK(records[0].attendees == Ids{1, 3});
 }

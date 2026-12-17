@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
-#include <tuple>
 #include <unordered_set>
 #include <utility>
 
@@ -13,15 +12,16 @@
 namespace june {
 namespace encounters {
 
-DailyAgenda DailyAgenda::build(std::vector<CoordinatedEncounter> encounters) {
+DailyAgenda DailyAgenda::build(std::vector<CoordinatedEncounter> encounters,
+                               uint64_t random_seed) {
+  const EncounterClashOrder clash_order{random_seed};
   std::sort(encounters.begin(), encounters.end(),
-            [](const CoordinatedEncounter& a, const CoordinatedEncounter& b) {
-              return std::tie(a.encounter_id, a.host_id) <
-                     std::tie(b.encounter_id, b.host_id);
+            [&](const CoordinatedEncounter& a, const CoordinatedEncounter& b) {
+              return clash_order(encounterKey(a), encounterKey(b));
             });
 
   // Walking in that order, the first encounter seen with a given
-  // (slot, participants) is the lowest, so it is the one kept. The set holds
+  // (slot, participants) is the one kept. The set holds
   // indices of kept encounters, hashed and compared on (slot, participants).
   auto hash = [&](size_t i) {
     const CoordinatedEncounter& e = encounters[i];
@@ -47,8 +47,8 @@ DailyAgenda DailyAgenda::build(std::vector<CoordinatedEncounter> encounters) {
     if (!keep[i]) continue;
     const int s = encounters[i].slot;
     if (s < 0)
-      throw std::runtime_error("coordinated encounter " +
-                               std::to_string(encounters[i].encounter_id) +
+      throw std::runtime_error("coordinated encounter of host " +
+                               std::to_string(encounters[i].host_id) +
                                " has negative slot " + std::to_string(s));
     if (static_cast<size_t>(s) >= agenda.by_slot_.size())
       agenda.by_slot_.resize(static_cast<size_t>(s) + 1);

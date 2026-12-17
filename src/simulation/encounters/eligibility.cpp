@@ -19,8 +19,8 @@ GlobalEligibility exchangeGlobalEligibility(
   GlobalEligibility out;
 #ifdef USE_MPI
   if (!exchange) return out;
-  // Flat [host, eid, value, host, eid, value, ...]; value is a person id or a
-  // count. The host travels because the eid alone may name two encounters.
+  // Flat [host, slot, type, value, ...]: the encounter's key fields, then a
+  // person id or a count.
   std::vector<int32_t> local;
   for (const auto& ee : slot_encounters) {
     const auto& enc = daily_encounters[ee.encounter_idx];
@@ -32,22 +32,23 @@ GlobalEligibility exchangeGlobalEligibility(
       }
     if (!has_remote) continue;
     const int32_t host = enc.host_id;
-    const auto eid = static_cast<int32_t>(enc.encounter_id);
+    const int32_t slot = enc.slot;
+    const int32_t type = enc.encounter_type_id;
     if (!want_ids) {
       local.insert(local.end(),
-                   {host, eid, static_cast<int32_t>(ee.local_eligible)});
+                   {host, slot, type, static_cast<int32_t>(ee.local_eligible)});
       continue;
     }
     for (const size_t index : ee.eligible_indices)
-      local.insert(local.end(), {host, eid, world.people[index].id});
+      local.insert(local.end(), {host, slot, type, world.people[index].id});
   }
   const std::vector<int32_t> all = mpi_utils::allgathervInt32(local);
-  for (size_t i = 0; i + 2 < all.size(); i += 3) {
-    const EncounterKey key{all[i], all[i + 1]};
+  for (size_t i = 0; i + 3 < all.size(); i += 4) {
+    const uint64_t key = encounterKey(all[i], all[i + 1], all[i + 2]);
     if (want_ids)
-      out.ids[key].push_back(all[i + 2]);
+      out.ids[key].push_back(all[i + 3]);
     else
-      out.counts[key] += all[i + 2];
+      out.counts[key] += all[i + 3];
   }
   for (auto& [key, ids] : out.ids) {
     std::sort(ids.begin(), ids.end());
@@ -66,7 +67,7 @@ GlobalEligibility exchangeGlobalEligibility(
 int eligibleCountOnEveryRank(const EncounterEligibility& ee,
                              const CoordinatedEncounter& enc,
                              const GlobalEligibility& global) {
-  const auto found = global.counts.find(keyOf(enc));
+  const auto found = global.counts.find(encounterKey(enc));
   return found != global.counts.end() ? found->second : ee.local_eligible;
 }
 
@@ -76,7 +77,7 @@ std::vector<PersonId> eligibleOnEveryRank(const EncounterEligibility& ee,
                                           const GlobalEligibleIds& remote) {
   // An encounter with a participant on another rank was exchanged, and the
   // ids that came back already include this rank's own
-  const auto found = remote.find(keyOf(enc));
+  const auto found = remote.find(encounterKey(enc));
   if (found != remote.end()) return found->second;
   std::vector<PersonId> ids;
   for (const size_t index : ee.eligible_indices)
@@ -94,7 +95,7 @@ std::vector<InjectedEncounter> goingAhead(
     const auto& enc = daily_encounters[ee.encounter_idx];
     std::vector<PersonId> ids = eligibleOnEveryRank(ee, enc, world, remote);
     if (static_cast<int>(ids.size()) < ee.min_required) continue;
-    out.push_back({enc.encounter_id, enc.host_id, enc.encounter_type_id,
+    out.push_back({enc.host_id, enc.encounter_type_id,
                    static_cast<uint8_t>(enc.slot), std::move(ids)});
   }
   return out;
@@ -112,8 +113,8 @@ std::vector<EncounterEligibility> computeLocalEligibility(
     const EncounterType* type = plan.find(enc.encounter_type_id);
     if (!type)
       throw std::logic_error(
-          "coordinated encounters: encounter " +
-          std::to_string(enc.encounter_id) + " has encounter_type_id " +
+          "coordinated encounters: encounter of host " +
+          std::to_string(enc.host_id) + " has encounter_type_id " +
           std::to_string(static_cast<int>(enc.encounter_type_id)) +
           ", which no switched-on encounter owns");
 

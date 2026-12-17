@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include <unordered_map>
 #include <vector>
 
@@ -30,47 +29,24 @@ struct EncounterEligibility {
   int min_required;
 };
 
-// An Encounter is its host and its encounter id. The id alone is a 31-bit hash
-// and two hosts' encounters can share it (dozens of times a day in one slot),
-// so whatever is keyed on an encounter is keyed on both.
-struct EncounterKey {
-  PersonId host = -1;
-  int32_t id = 0;
-  bool operator==(const EncounterKey& other) const {
-    return host == other.host && id == other.id;
-  }
-};
-
-struct EncounterKeyHash {
-  size_t operator()(const EncounterKey& key) const noexcept {
-    return std::hash<uint64_t>{}(
-        (static_cast<uint64_t>(static_cast<uint32_t>(key.host)) << 32) |
-        static_cast<uint32_t>(key.id));
-  }
-};
-
-inline EncounterKey keyOf(const CoordinatedEncounter& enc) {
-  return {enc.host_id, enc.encounter_id};
-}
-
 // Everyone eligible for an encounter on every rank, sorted, for each encounter
 // that has a participant on another rank.
-using GlobalEligibleIds =
-    std::unordered_map<EncounterKey, std::vector<PersonId>, EncounterKeyHash>;
+// Keyed by encounterKey.
+using GlobalEligibleIds = std::unordered_map<uint64_t, std::vector<PersonId>>;
 
 // What the exchange across ranks returns, for each encounter that has a
 // participant on another rank. counts always holds how many are eligible on
 // every rank; ids holds who, and is filled only when asked for.
 struct GlobalEligibility {
-  std::unordered_map<EncounterKey, int, EncounterKeyHash> counts;
+  std::unordered_map<uint64_t, int> counts;
   GlobalEligibleIds ids;
 };
 
-// Share eligibility across ranks. One (host, encounter id, value) triple goes
+// Share eligibility across ranks. One (host, slot, type, value) quadruple goes
 // out per encounter with a remote participant: the local count, or with
-// want_ids one triple per eligible person. want_ids must be the same on every
-// rank. Without MPI, or with exchange false, nothing is shared and the result
-// is empty.
+// want_ids one quadruple per eligible person. want_ids must be the same on
+// every rank. Without MPI, or with exchange false, nothing is shared and the
+// result is empty.
 GlobalEligibility exchangeGlobalEligibility(
     const std::vector<EncounterEligibility>& slot_encounters,
     const std::vector<CoordinatedEncounter>& daily_encounters,

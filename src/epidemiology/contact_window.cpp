@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "activity/coordinated_encounter_types.h"
 #include "utils/deterministic_rng.h"
 
 namespace june {
@@ -39,15 +40,18 @@ void sortUniqueRecords(std::vector<EncounterRecord>& records) {
 
 std::vector<EncounterRecord> attendanceRecords(
     int32_t day, const std::vector<InjectedEncounter>& injected,
-    const std::vector<FollowerPlacement>& placed) {
+    const std::vector<FollowerPlacement>& placed, uint64_t random_seed) {
   // The later encounter keeps a person two encounters both stamped. Later is
-  // in (id, host) order, the order the injection stamps in: ids alone can tie.
+  // in clash order, the order the injection stamps in.
+  std::vector<uint64_t> keys(injected.size());
+  for (size_t i = 0; i < injected.size(); ++i)
+    keys[i] =
+        encounterKey(injected[i].host, injected[i].slot, injected[i].type);
   std::vector<size_t> order(injected.size());
   for (size_t i = 0; i < order.size(); ++i) order[i] = i;
-  std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-    return std::tie(injected[a].id, injected[a].host) <
-           std::tie(injected[b].id, injected[b].host);
-  });
+  const EncounterClashOrder clash_order{random_seed};
+  std::sort(order.begin(), order.end(),
+            [&](size_t a, size_t b) { return clash_order(keys[a], keys[b]); });
   std::unordered_map<PersonId, size_t> owner;  // person -> position in order
   for (size_t k = 0; k < order.size(); ++k)
     for (const PersonId id : injected[order[k]].eligible) owner[id] = k;

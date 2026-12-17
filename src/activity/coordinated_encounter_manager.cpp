@@ -6,7 +6,6 @@
 #include <numeric>
 #include <random>
 #include <stdexcept>
-#include <tuple>
 #include <unordered_set>
 
 #include "loaders/config_loader.h"
@@ -36,22 +35,20 @@ int sampleCountFromDistribution(const Dist& dist, int n_for_binomial,
   return default_val;
 }
 
-// Sorts proposals by (invitee, slot, encounter_id, host) so that the same
-// invitee processes proposals for the same slot in the same order regardless
-// of which rank generated them. Required for MPI-determinism of the
-// committed_slots_ decisions.
+// Sorts proposals by (invitee, slot, clash order) so that an invitee weighs
+// one slot's proposals in the same order whichever rank generated them.
+// Required for MPI-determinism of the committed_slots_ decisions.
 std::vector<EncounterProposal> buildSortedProposals(
-    const std::vector<EncounterProposal>& in_proposals) {
+    const std::vector<EncounterProposal>& in_proposals, uint64_t random_seed) {
   std::vector<EncounterProposal> sorted(in_proposals.begin(),
                                         in_proposals.end());
+  const EncounterClashOrder clash_order{random_seed};
   std::sort(sorted.begin(), sorted.end(),
-            [](const EncounterProposal& a, const EncounterProposal& b) {
+            [&](const EncounterProposal& a, const EncounterProposal& b) {
               if (a.invitee_id != b.invitee_id)
                 return a.invitee_id < b.invitee_id;
               if (a.slot != b.slot) return a.slot < b.slot;
-              if (a.encounter_id != b.encounter_id)
-                return a.encounter_id < b.encounter_id;
-              return a.host_id < b.host_id;
+              return clash_order(encounterKey(a), encounterKey(b));
             });
   return sorted;
 }
@@ -373,19 +370,10 @@ void CoordinatedEncounterManager::emitProposals(
   shuffle_det(eligible_partners.begin(), eligible_partners.end(), gen);
   int invited = 0;
 
-  // One host, one slot and one encounter type make one meeting, so every
-  // invitee carries the same id and finalizing gathers them into one group.
-  const int encounter_id =
-      static_cast<int>(mix_seed(config_.simulation.random_seed, person.id,
-                                static_cast<uint64_t>(slot_idx),
-                                static_cast<uint64_t>(type.type_id)) &
-                       0x7FFFFFFF);
-
   for (PersonId partner_id : eligible_partners) {
     if (invited >= to_invite) break;
 
     EncounterProposal prop;
-    prop.encounter_id = encounter_id;
     prop.host_id = person.id;
     prop.host_rank = mpi_rank_;
     prop.invitee_id = partner_id;
@@ -525,7 +513,7 @@ void CoordinatedEncounterManager::processProposals(
     const std::vector<EncounterProposal>& host_proposals,
     std::vector<EncounterReply>& out_replies, int day_type_idx) {
   std::vector<EncounterProposal> sorted_proposals =
-      buildSortedProposals(in_proposals);
+      buildSortedProposals(in_proposals, config_.simulation.random_seed);
   const ProposalSet proposal_set(
       sorted_proposals, host_proposals, [this](uint8_t type_id) {
         const EncounterType* type = plan_.find(type_id);
@@ -543,7 +531,6 @@ EncounterReply CoordinatedEncounterManager::replyForOneProposal(
     const EncounterProposal& prop, int day_type_idx,
     const ProposalSet& proposal_set) {
   EncounterReply reply;
-  reply.encounter_id = prop.encounter_id;
   reply.host_id = prop.host_id;
   reply.invitee_id = prop.invitee_id;
   reply.venue_id = prop.venue_id;
@@ -570,8 +557,8 @@ EncounterReply CoordinatedEncounterManager::replyForOneProposal(
   // Every rank builds the same plan, so a proposal always has an owning type.
   if (!matched)
     throw std::logic_error(
-        "coordinated encounters: proposal " +
-        std::to_string(prop.encounter_id) + " has encounter_type_id " +
+        "coordinated encounters: proposal from host " +
+        std::to_string(prop.host_id) + " has encounter_type_id " +
         std::to_string(static_cast<int>(prop.encounter_type_id)) +
         ", which no switched-on encounter owns");
 
@@ -597,10 +584,9 @@ EncounterReply CoordinatedEncounterManager::replyForOneProposal(
     return reply;
   }
 
-  // Per-invitee deterministic RNG (no mpi_rank). Mix invitee_id so each
-  // invitee gets an independent draw even if encounter_id collisions occur
-  // (31-bit truncation).
-  SplitMix64 gen(mix_seed(config_.simulation.random_seed, prop.encounter_id,
+  // Per-invitee deterministic RNG (no mpi_rank): each invitee of one
+  // encounter gets an independent draw.
+  SplitMix64 gen(mix_seed(config_.simulation.random_seed, encounterKey(prop),
                           prop.invitee_id, 0xACCE97ULL));
   if (uniform01(gen) > matched->acceptance_probability) {
     reply.status = ReplyStatus::REJECTED_DECLINED;
@@ -619,24 +605,22 @@ EncounterReply CoordinatedEncounterManager::replyForOneProposal(
 void CoordinatedEncounterManager::finalizeEncounters(
     const std::vector<EncounterReply>& replies,
     std::vector<CoordinatedEncounter>& out_finalized) {
-  // One encounter per (encounter_id, host_id), in that order: the order the
-  // log rows are written in. Stable, so a group's first reply is its first
-  // to arrive, which supplies the venue, slot and type.
+  // One encounter per key, in key order: the order the log rows are written
+  // in. Stable, so a group's first reply is its first to arrive, which
+  // supplies the venue.
+  std::vector<uint64_t> keys(replies.size());
+  for (size_t i = 0; i < replies.size(); ++i)
+    keys[i] = encounterKey(replies[i]);
   std::vector<uint32_t> order(replies.size());
   std::iota(order.begin(), order.end(), uint32_t{0});
-  std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
-    return std::tie(replies[a].encounter_id, replies[a].host_id) <
-           std::tie(replies[b].encounter_id, replies[b].host_id);
-  });
+  std::stable_sort(order.begin(), order.end(),
+                   [&](uint32_t a, uint32_t b) { return keys[a] < keys[b]; });
 
   std::vector<PersonId> attendees;
   for (size_t begin = 0; begin < order.size();) {
     const EncounterReply& first = replies[order[begin]];
     size_t end = begin + 1;
-    while (end < order.size() &&
-           replies[order[end]].encounter_id == first.encounter_id &&
-           replies[order[end]].host_id == first.host_id)
-      ++end;
+    while (end < order.size() && keys[order[end]] == keys[order[begin]]) ++end;
 
     attendees.assign(1, first.host_id);
     for (size_t k = begin; k < end; ++k) {
@@ -650,7 +634,6 @@ void CoordinatedEncounterManager::finalizeEncounters(
     if (attendees.size() < 2) continue;
 
     CoordinatedEncounter final_ev;
-    final_ev.encounter_id = first.encounter_id;
     final_ev.host_id = first.host_id;
     final_ev.venue_id = first.venue_id;
     final_ev.venue_type_id = first.venue_type_id;
