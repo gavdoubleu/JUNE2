@@ -395,13 +395,11 @@ void CoordinatedEncounterManager::emitProposals(
 bool CoordinatedEncounterManager::isScheduleCompatible(
     const Person& invitee, int slot, const EncounterType& type,
     int day_type_idx) const {
-  // Every living local person has a schedule from setup on.
-  if (invitee.cached_schedule_type_ == nullptr)
-    throw std::logic_error("coordinated encounters: invitee " +
-                           std::to_string(invitee.id) + " has no schedule");
-
+  // A person whose schedule name the config lacks has none (ActivityManager
+  // only logs it). Such a person never hosts, so never attends either;
+  // throwing here would abort one rank mid-exchange and hang the rest.
   const auto* sched = invitee.cached_schedule_type_;
-  if (day_type_idx < 0 ||
+  if (sched == nullptr || day_type_idx < 0 ||
       day_type_idx >= static_cast<int>(sched->slots_by_day_type_idx.size()) ||
       sched->slots_by_day_type_idx[day_type_idx] == nullptr) {
     return false;
