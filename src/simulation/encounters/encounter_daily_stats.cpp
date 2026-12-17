@@ -2,11 +2,9 @@
 
 #include <iomanip>
 #include <ostream>
-#include <type_traits>
+#include <span>
 
-#ifdef USE_MPI
-#include <mpi.h>
-#endif
+#include "simulation/encounters/encounter_exchange.h"
 
 namespace june {
 
@@ -14,33 +12,7 @@ namespace {
 
 static_assert(sizeof(EncounterDailyStats::ByType) ==
                   256 * EncounterDailyStats::kNumTypeFields * sizeof(int),
-              "the all-reduce reads ByType as one flat int array");
-
-// Sums `count` values at `data` over MPI_COMM_WORLD, in place, when running
-// under MPI with more than one rank. Otherwise leaves them as they are.
-template <typename T>
-void allReduceIfMulti(T* data, int count) {
-#ifdef USE_MPI
-  if (count == 0) return;
-  int world_size = 1;
-  MPI_Comm_size(MPI_COMM_WORLD, &world_size);
-  if (world_size > 1) {
-    MPI_Datatype mpi_type;
-    if constexpr (std::is_same_v<T, int>) {
-      mpi_type = MPI_INT;
-    } else if constexpr (std::is_same_v<T, long long>) {
-      mpi_type = MPI_LONG_LONG;
-    } else {
-      static_assert(std::is_same_v<T, int> || std::is_same_v<T, long long>,
-                    "unsupported MPI reduction type");
-    }
-    MPI_Allreduce(MPI_IN_PLACE, data, count, mpi_type, MPI_SUM, MPI_COMM_WORLD);
-  }
-#else
-  (void)data;
-  (void)count;
-#endif
-}
+              "the sum reads ByType as one flat int array");
 
 // The field a reply is counted in; kNumTypeFields for a status this build
 // does not know, which is not counted.
@@ -153,11 +125,12 @@ void EncounterDailyStats::countFinalized(
 }
 
 void EncounterDailyStats::reduceAndPrint(int day, const EncounterPlan& plan,
-                                         bool print, std::ostream& out) const {
+                                         bool print, std::ostream& out,
+                                         EncounterExchange& exchange) const {
   const std::vector<PlannedGroup>& groups = plan.groups();
   ByType by_type = by_type_;
-  allReduceIfMulti(by_type.front().data(),
-                   static_cast<int>(by_type.size() * kNumTypeFields));
+  exchange.sum(std::span<int>(by_type.front().data(),
+                              by_type.size() * kNumTypeFields));
 
   std::vector<long long> fg(groups.size() * kNumGroupFields, 0);
   for (size_t gi = 0; gi < groups.size() && gi < groups_.size(); ++gi) {
@@ -167,7 +140,7 @@ void EncounterDailyStats::reduceAndPrint(int day, const EncounterPlan& plan,
     g[kEmitted] = groups_[gi].encounters_emitted;
     g[kSumDailyPMicro] = static_cast<long long>(groups_[gi].sum_daily_p * 1e6);
   }
-  allReduceIfMulti(fg.data(), static_cast<int>(fg.size()));
+  exchange.sum(std::span<long long>(fg));
 
   if (!print) return;
 

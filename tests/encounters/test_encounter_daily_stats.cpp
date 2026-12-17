@@ -7,6 +7,7 @@
 #include "core/encounter_plan.h"
 #include "doctest.h"
 #include "simulation/encounters/encounter_daily_stats.h"
+#include "simulation/encounters/encounter_exchange.h"
 
 using namespace june;
 
@@ -82,12 +83,13 @@ TEST_CASE("daily stats: count by type id and print the summary") {
       "(0.0% of hits)\n"
       "      ==================================================\n";
 
+  SerialEncounterExchange exchange;
   std::ostringstream out;
-  stats.reduceAndPrint(4, plan, true, out);
+  stats.reduceAndPrint(4, plan, true, out, exchange);
   CHECK(out.str() == expected);
 
   std::ostringstream silent;
-  stats.reduceAndPrint(4, plan, false, silent);
+  stats.reduceAndPrint(4, plan, false, silent, exchange);
   CHECK(silent.str().empty());
 
   stats.reset(2);

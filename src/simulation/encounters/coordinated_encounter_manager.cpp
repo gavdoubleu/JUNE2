@@ -12,10 +12,6 @@
 #include "simulation/encounters/visit_hop.h"
 #include "utils/filtering.h"
 
-#ifdef USE_MPI
-#include <mpi.h>
-#endif
-
 namespace june {
 
 namespace {
@@ -687,8 +683,9 @@ CoordinatedEncounterManager::negotiateDay(int current_day, int day_type_idx,
   return negotiated;
 }
 
-void CoordinatedEncounterManager::printDailyEncounterSummary(int day) const {
-  stats_.reduceAndPrint(day, plan_, mpi_rank_ == 0, std::cout);
+void CoordinatedEncounterManager::printDailyEncounterSummary(
+    int day, EncounterExchange& exchange) const {
+  stats_.reduceAndPrint(day, plan_, mpi_rank_ == 0, std::cout, exchange);
 }
 
 void CoordinatedEncounterManager::resetDaily() {

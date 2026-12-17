@@ -5,23 +5,14 @@
 #include <string>
 #include <utility>
 
-#ifdef USE_MPI
-#include "parallel/mpi_utils.h"
-#endif
-
 namespace june {
 namespace encounters {
 
 GlobalEligibility exchangeGlobalEligibility(
     const std::vector<EncounterEligibility>& slot_encounters,
     const std::vector<CoordinatedEncounter>& daily_encounters,
-    const WorldState& world, bool exchange, bool want_ids) {
-  GlobalEligibility out;
-#ifdef USE_MPI
-  if (!exchange) return out;
-  // Flat [host, slot, type, value, ...]: the encounter's key fields, then a
-  // person id or a count.
-  std::vector<int32_t> local;
+    const WorldState& world, bool want_ids, EncounterExchange& exchange) {
+  std::vector<EligibilityShare> local;
   for (const auto& ee : slot_encounters) {
     const auto& enc = daily_encounters[ee.encounter_idx];
     bool has_remote = false;
@@ -35,32 +26,24 @@ GlobalEligibility exchangeGlobalEligibility(
     const int32_t slot = enc.slot;
     const int32_t type = enc.encounter_type_id;
     if (!want_ids) {
-      local.insert(local.end(),
-                   {host, slot, type, static_cast<int32_t>(ee.local_eligible)});
+      local.push_back({host, slot, type, ee.local_eligible});
       continue;
     }
     for (const size_t index : ee.eligible_indices)
-      local.insert(local.end(), {host, slot, type, world.people[index].id});
+      local.push_back({host, slot, type, world.people[index].id});
   }
-  const std::vector<int32_t> all = mpi_utils::allgathervInt32(local);
-  for (size_t i = 0; i + 3 < all.size(); i += 4) {
-    const uint64_t key = encounterKey(all[i], all[i + 1], all[i + 2]);
+  GlobalEligibility out;
+  for (const auto& share : exchange.eligibility(local)) {
+    const uint64_t key = encounterKey(share.host, share.slot, share.type);
     if (want_ids)
-      out.ids[key].push_back(all[i + 3]);
+      out.ids[key].push_back(share.value);
     else
-      out.counts[key] += all[i + 3];
+      out.counts[key] += share.value;
   }
   for (auto& [key, ids] : out.ids) {
     std::sort(ids.begin(), ids.end());
     out.counts[key] = static_cast<int>(ids.size());
   }
-#else
-  (void)slot_encounters;
-  (void)daily_encounters;
-  (void)world;
-  (void)exchange;
-  (void)want_ids;
-#endif
   return out;
 }
 

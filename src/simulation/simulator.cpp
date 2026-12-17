@@ -841,7 +841,8 @@ void Simulator::runOneDay(int day, int rank) {
 
   // Print daily encounter debug summary
   if (coordinated_encounter_manager_) {
-    coordinated_encounter_manager_->printDailyEncounterSummary(day);
+    coordinated_encounter_manager_->printDailyEncounterSummary(
+        day, *encounter_exchange_);
   }
 
   simulateDay(day);

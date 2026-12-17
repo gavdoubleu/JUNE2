@@ -17,15 +17,14 @@ namespace {
 
 // Pass 2: stamp the per-encounter venue_id / encounter_type_id onto every
 // local eligible participant of any encounter that meets its min_required
-// threshold. Then for virtual venues (negative IDs) register the host-rank
-// ownership so the visitor exchange routes cross-rank participants
-// correctly.
+// threshold. Then hand virtual venues (negative IDs) to the host's rank so
+// the visitor exchange routes cross-rank participants there.
 void applyEncounterInjection(
     const std::vector<EncounterEligibility>& slot_encounters,
     const std::vector<CoordinatedEncounter>& slot_agenda,
     const encounters::GlobalEligibility& global, const EncounterPlan& plan,
     WorldState& world, std::vector<PersonLocation>& locations,
-    DomainManager* domain_mgr) {
+    EncounterExchange& exchange) {
   for (size_t i = 0; i < slot_encounters.size(); ++i) {
     const auto& ee = slot_encounters[i];
     const auto& enc = slot_agenda[ee.encounter_idx];
@@ -51,22 +50,9 @@ void applyEncounterInjection(
       encounters::startVisit(*type->visit_hop, enc.host_id, ee.eligible_indices,
                              world, locations);
 
-#ifdef USE_MPI
-    // Register virtual venue ownership so the visitor exchange can route
-    // cross-rank encounter participants to the host's rank. Physical
-    // venues already have ownership via the venue ownership map; virtual
-    // venues need explicit registration. isVirtualVenue, to match the test in
-    // Domain::ownsVenue that reads this registry back.
-    if (domain_mgr && isVirtualVenue(enc.venue_id)) {
-      int host_rank = domain_mgr->getPersonRank(enc.host_id);
-      domain_mgr->setVenueRank(enc.venue_id, host_rank);
-      if (host_rank == domain_mgr->getRank()) {
-        domain_mgr->getDomain().registerVirtualVenue(enc.venue_id);
-      }
-    }
-#else
-    (void)domain_mgr;
-#endif
+    // isVirtualVenue, to match the test in Domain::ownsVenue.
+    if (isVirtualVenue(enc.venue_id))
+      exchange.hostVirtualVenue(enc.venue_id, enc.host_id);
   }
 }
 
@@ -133,14 +119,14 @@ void Simulator::injectCoordinatedEncountersIntoSlot(int time_slot_index) {
   const bool want_ids = response_runner_ && response_runner_->windowActive();
   const encounters::GlobalEligibility global_ids =
       encounters::exchangeGlobalEligibility(slot_encounters, slot_agenda,
-                                            world_, domain_mgr_ != nullptr,
-                                            want_ids);
+                                            world_, want_ids,
+                                            *encounter_exchange_);
 
   // Pass 2: stamp venue_id / encounter_type_id onto eligible participants
   // for encounters that meet their min_required threshold.
   applyEncounterInjection(slot_encounters, slot_agenda, global_ids,
                           config_.coordinated_encounters.plan(), world_,
-                          locations_, domain_mgr_);
+                          locations_, *encounter_exchange_);
 
   // Who the going-ahead encounters asked, for the Contact window. The follow
   // step comes next and may still move some of them.

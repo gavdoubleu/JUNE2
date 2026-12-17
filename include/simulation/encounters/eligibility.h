@@ -10,6 +10,7 @@
 #include "epidemiology/contact_window.h"
 #include "epidemiology/policy.h"
 #include "simulation/encounters/coordinated_encounter_types.h"
+#include "simulation/encounters/encounter_exchange.h"
 #include "simulation/encounters/visit_hop.h"
 
 // Pass 1 of coordinated-encounter injection: which local participants of each
@@ -45,12 +46,13 @@ struct GlobalEligibility {
 // Share eligibility across ranks. One (host, slot, type, value) quadruple goes
 // out per encounter with a remote participant: the local count, or with
 // want_ids one quadruple per eligible person. want_ids must be the same on
-// every rank. Without MPI, or with exchange false, nothing is shared and the
-// result is empty.
+// every rank. Collective: every rank calls it, even with nothing to send. With
+// every participant local, as on one rank, nothing goes out and the result is
+// empty.
 GlobalEligibility exchangeGlobalEligibility(
     const std::vector<EncounterEligibility>& slot_encounters,
     const std::vector<CoordinatedEncounter>& daily_encounters,
-    const WorldState& world, bool exchange, bool want_ids);
+    const WorldState& world, bool want_ids, EncounterExchange& exchange);
 
 // The number eligible for the encounter on all ranks, which the threshold is
 // judged on. Falls back to the local count for an encounter that was not

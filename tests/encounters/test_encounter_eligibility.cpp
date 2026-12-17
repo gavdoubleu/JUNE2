@@ -7,6 +7,8 @@
 
 #include "doctest.h"
 #include "encounters/encounter_fixtures.h"
+#include "simulation/encounters/eligibility.h"
+#include "simulation/encounters/encounter_exchange.h"
 #include "policy_test_helpers.h"
 #include "transmission_fixtures.h"
 
@@ -400,4 +402,23 @@ TEST_CASE("eligibility: the other negative venue ids are not virtual venues") {
   // The boundary belongs to host 0.
   CHECK(isVirtualVenue(kVirtualVenueIdBase));
   CHECK(isVirtualVenue(kVirtualVenueIdBase + 1) == false);
+}
+
+TEST_CASE("eligibility: on one rank nothing is shared, so local counts stand") {
+  auto tw = buildEncounterWorld(virtualOptions());
+  const CoordinatedEncounter pair = virtualPair(tw);
+  encounters::EncounterEligibility ee;
+  ee.encounter_idx = 0;
+  ee.eligible_indices = {0, 1};
+  ee.local_eligible = 2;
+  ee.min_required = 2;
+
+  SerialEncounterExchange exchange;
+  for (const bool want_ids : {false, true}) {
+    const auto global = encounters::exchangeGlobalEligibility(
+        {ee}, {pair}, tw.world, want_ids, exchange);
+    CHECK(global.counts.empty());
+    CHECK(global.ids.empty());
+    CHECK(encounters::eligibleCountOnEveryRank(ee, pair, global) == 2);
+  }
 }

@@ -11,6 +11,8 @@
 
 namespace june {
 
+class EncounterExchange;
+
 // The counts behind the [ENCOUNTER DAILY SUMMARY]: one day's proposals,
 // replies, finalised encounters and frequency-group budget rolls. Counts are
 // kept in flat arrays indexed by encounter type id and by group index, so
@@ -67,7 +69,7 @@ class EncounterDailyStats {
   // under its type id) and one line per plan group (indexed like the group
   // counts). Collective under MPI: every rank calls it.
   void reduceAndPrint(int day, const EncounterPlan& plan, bool print,
-                      std::ostream& out) const;
+                      std::ostream& out, EncounterExchange& exchange) const;
 
  private:
   ByType by_type_{};

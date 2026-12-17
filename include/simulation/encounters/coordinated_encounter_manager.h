@@ -37,7 +37,7 @@ class CoordinatedEncounterManager {
 
   // Prints the [ENCOUNTER DAILY SUMMARY] on rank 0. Collective under MPI:
   // every rank calls it.
-  void printDailyEncounterSummary(int day) const;
+  void printDailyEncounterSummary(int day, EncounterExchange& exchange) const;
 
  private:
   // Unit tests drive the steps below one at a time.

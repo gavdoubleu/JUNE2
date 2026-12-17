@@ -19,6 +19,8 @@
 #include "epidemiology/epidemiology.h"
 #include "epidemiology/response_runner.h"
 #include "loaders/disease_loader.h"
+#include "parallel/domain_manager.h"
+#include "simulation/encounters/encounter_exchange.h"
 #include "simulation/encounters/eligibility.h"
 #include "utils/deterministic_rng.h"
 #include "utils/event_logging/event_logger.h"
@@ -523,6 +525,17 @@ WorldState spreadWorld() {
   return world;
 }
 
+// The production exchange over a domain manager of this rank
+struct RankExchange {
+  explicit RankExchange(WorldState& world) : manager(world, config) {
+    manager.setMPI(rankOf(), sizeOf());
+    exchange = makeEncounterExchange(&manager);
+  }
+  Config config;
+  DomainManager manager;
+  std::unique_ptr<EncounterExchange> exchange;
+};
+
 CoordinatedEncounter encounterOf(PersonId host,
                                  std::vector<PersonId> participants) {
   CoordinatedEncounter enc{};
@@ -575,13 +588,14 @@ int countFor(const Slot& slot, const encounters::GlobalEligibility& global,
 TEST_CASE("Two cross rank encounters of one slot keep their own people") {
   // Host 0 needs all of 0 to 5. Host 6 needs four of 6, 7 and 8, so it falls
   // short. Merged, nine would be eligible for each and both would go ahead.
-  const WorldState world = spreadWorld();
+  WorldState world = spreadWorld();
   const Slot slot = holdHere(world, {{encounterOf(0, {0, 1, 2, 3, 4, 5}), 6},
                                      {encounterOf(6, {6, 7, 8}), 4}});
+  RankExchange ranks(world);
 
   for (const bool want_ids : {false, true}) {
     const auto global = encounters::exchangeGlobalEligibility(
-        slot.held, slot.agenda, world, true, want_ids);
+        slot.held, slot.agenda, world, want_ids, *ranks.exchange);
     const int a = countFor(slot, global, 0);
     const int b = countFor(slot, global, 6);
     if (a >= 0) CHECK(a == 6);
@@ -603,13 +617,14 @@ TEST_CASE("An encounter on one rank ignores a cross rank one of its slot") {
   // Host 30's people are all on rank 0 at one, two or three ranks, so it is
   // not exchanged. It must still be judged on its own three, not on the six
   // the exchange reports for host 0's encounter of the same slot and type.
-  const WorldState world = spreadWorld();
+  WorldState world = spreadWorld();
   const Slot slot = holdHere(world, {{encounterOf(0, {0, 1, 2, 3, 4, 5}), 6},
                                      {encounterOf(30, {30, 36, 42}), 4}});
+  RankExchange ranks(world);
 
   for (const bool want_ids : {false, true}) {
     const auto global = encounters::exchangeGlobalEligibility(
-        slot.held, slot.agenda, world, true, want_ids);
+        slot.held, slot.agenda, world, want_ids, *ranks.exchange);
     const int b = countFor(slot, global, 30);
     if (b >= 0) CHECK(b == 3);
     if (!want_ids) continue;
@@ -647,13 +662,14 @@ TEST_CASE("A cross rank encounter meets its threshold on the global count") {
   const bool spread = sizeOf() > 1;
   if (spread) CHECK(ee.local_eligible < ee.min_required);
 
-  const auto off =
-      encounters::exchangeGlobalEligibility({ee}, {enc}, world, true, false);
+  RankExchange ranks(world);
+  const auto off = encounters::exchangeGlobalEligibility({ee}, {enc}, world,
+                                                         false, *ranks.exchange);
   CHECK(encounters::eligibleCountOnEveryRank(ee, enc, off) == 6);
   CHECK(off.ids.empty());
 
-  const auto on =
-      encounters::exchangeGlobalEligibility({ee}, {enc}, world, true, true);
+  const auto on = encounters::exchangeGlobalEligibility({ee}, {enc}, world,
+                                                        true, *ranks.exchange);
   CHECK(encounters::eligibleCountOnEveryRank(ee, enc, on) == 6);
   if (spread) {
     REQUIRE(on.ids.count(encounterKey(enc)) == 1);
