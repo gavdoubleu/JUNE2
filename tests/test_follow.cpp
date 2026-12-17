@@ -18,7 +18,7 @@
 #include "epidemiology/disease.h"
 #include "loaders/config_loader.h"
 #include "policy_test_helpers.h"
-#include "simulation/follow_bindings.h"
+#include "simulation/follow_rules/bindings.h"
 #include "test_utils.h"
 #include "transmission_fixtures.h"
 
