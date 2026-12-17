@@ -1,4 +1,4 @@
-#include "activity/encounter_daily_stats.h"
+#include "simulation/encounters/encounter_daily_stats.h"
 
 #include <iomanip>
 #include <ostream>

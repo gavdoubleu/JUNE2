@@ -168,9 +168,6 @@ set(JUNE_CORE_SOURCES
     src/core/encounter_plan.cpp
     src/core/follow_rules_config.cpp
     src/core/world_state.cpp
-    src/activity/coordinated_encounter_manager.cpp
-    src/activity/encounter_daily_stats.cpp
-    src/activity/encounter_exchange.cpp
     src/activity/runtime_group_allocator.cpp
     src/activity/presence_window.cpp
     src/utils/event_logging/event_logger.cpp
@@ -190,7 +187,10 @@ set(JUNE_CORE_SOURCES
     src/loaders/calendar_event_loader.cpp
     src/loaders/catchment_rule_loader.cpp
     src/simulation/simulator.cpp
+    src/simulation/encounters/coordinated_encounter_manager.cpp
     src/simulation/encounters/daily_agenda.cpp
+    src/simulation/encounters/encounter_daily_stats.cpp
+    src/simulation/encounters/encounter_exchange.cpp
     src/simulation/encounters/eligibility.cpp
     src/simulation/encounters/visit_hop.cpp
     src/simulation/checkpoint_manifest/checkpoint_manifest.cpp

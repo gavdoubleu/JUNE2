@@ -1,4 +1,4 @@
-#include "activity/encounter_exchange.h"
+#include "simulation/encounters/encounter_exchange.h"
 
 #include <utility>
 

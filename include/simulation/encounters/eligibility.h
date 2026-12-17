@@ -4,12 +4,12 @@
 #include <unordered_map>
 #include <vector>
 
-#include "activity/coordinated_encounter_types.h"
 #include "core/config.h"
 #include "core/types.h"
 #include "core/world_state.h"
 #include "epidemiology/contact_window.h"
 #include "epidemiology/policy.h"
+#include "simulation/encounters/coordinated_encounter_types.h"
 #include "simulation/encounters/visit_hop.h"
 
 // Pass 1 of coordinated-encounter injection: which local participants of each

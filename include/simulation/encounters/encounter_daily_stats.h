@@ -6,8 +6,8 @@
 #include <string>
 #include <vector>
 
-#include "activity/coordinated_encounter_types.h"
 #include "core/config.h"
+#include "simulation/encounters/coordinated_encounter_types.h"
 
 namespace june {
 

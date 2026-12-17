@@ -5,8 +5,8 @@
 #include <tuple>
 #include <vector>
 
-#include "activity/coordinated_encounter_types.h"
 #include "doctest.h"
+#include "simulation/encounters/coordinated_encounter_types.h"
 
 using namespace june;
 

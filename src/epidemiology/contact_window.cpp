@@ -5,7 +5,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-#include "activity/coordinated_encounter_types.h"
+#include "simulation/encounters/coordinated_encounter_types.h"
 #include "utils/deterministic_rng.h"
 
 namespace june {

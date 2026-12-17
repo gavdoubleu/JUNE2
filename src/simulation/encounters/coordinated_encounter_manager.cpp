@@ -1,4 +1,4 @@
-#include "activity/coordinated_encounter_manager.h"
+#include "simulation/encounters/coordinated_encounter_manager.h"
 
 #include <algorithm>
 #include <array>

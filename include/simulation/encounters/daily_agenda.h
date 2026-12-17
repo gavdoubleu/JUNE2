@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "activity/coordinated_encounter_types.h"
+#include "simulation/encounters/coordinated_encounter_types.h"
 
 // The day's coordinated encounters as injection reads them, built once a day
 // after negotiation and not changed until the next day's replaces it.

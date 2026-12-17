@@ -3,7 +3,7 @@
 #include <memory>
 #include <vector>
 
-#include "coordinated_encounter_types.h"
+#include "simulation/encounters/coordinated_encounter_types.h"
 
 namespace june {
 

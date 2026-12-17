@@ -10,7 +10,6 @@
 #include <unordered_set>
 #include <vector>
 
-#include "activity/coordinated_encounter_manager.h"
 #include "activity/on_the_fly_venue_allocator.h"
 #include "activity/runtime_group_allocator.h"
 #include "core/config.h"
@@ -27,6 +26,7 @@
 #include "loaders/disease_loader.h"
 #include "loaders/policy_loader.h"
 #include "simulation/compartmental_model_manager.h"
+#include "simulation/encounters/coordinated_encounter_manager.h"
 #include "simulation/encounters/daily_agenda.h"
 #include "simulation/encounters/eligibility.h"
 #include "utils/event_logging/event_logger.h"

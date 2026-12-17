@@ -5,11 +5,11 @@
 #include <set>
 #include <vector>
 
-#include "coordinated_encounter_types.h"
 #include "core/config.h"
 #include "core/world_state.h"
-#include "encounter_daily_stats.h"
-#include "encounter_exchange.h"
+#include "simulation/encounters/coordinated_encounter_types.h"
+#include "simulation/encounters/encounter_daily_stats.h"
+#include "simulation/encounters/encounter_exchange.h"
 #include "utils/deterministic_rng.h"
 
 namespace june {

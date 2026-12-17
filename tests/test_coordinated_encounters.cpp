@@ -55,11 +55,11 @@
 #include <string>
 #include <vector>
 
-#include "activity/coordinated_encounter_manager.h"
 #include "core/config.h"
 #include "core/world_state.h"
 #include "doctest.h"
 #include "policy_test_helpers.h"
+#include "simulation/encounters/coordinated_encounter_manager.h"
 #include "test_utils.h"
 #include "transmission_fixtures.h"
 
