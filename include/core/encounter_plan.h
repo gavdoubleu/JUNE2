@@ -112,10 +112,12 @@ class EncounterPlan {
   EncounterPlan() = default;
   // Types in priority order with distinct ids; groups in name order.
   // extra_visit_schedules: hop schedules of switched-off defs, which still
-  // count as visits.
+  // count as visits. extra_virtual_matrices: switched-off virtual defs, whose
+  // id a follow rule may still tag followers with.
   EncounterPlan(std::vector<EncounterType> types,
                 std::vector<PlannedGroup> groups,
-                const std::vector<int16_t>& extra_visit_schedules = {});
+                const std::vector<int16_t>& extra_visit_schedules = {},
+                std::vector<VirtualEncounterMatrix> extra_virtual_matrices = {});
 
   const std::vector<EncounterType>& types() const { return types_; }
   const std::vector<PlannedGroup>& groups() const { return groups_; }
@@ -133,8 +135,9 @@ class EncounterPlan {
            is_visit_schedule_[static_cast<size_t>(schedule_idx)];
   }
 
-  // Every virtual type with the matrix it mixes under, for the contact
-  // matrices to resolve. Includes types that named no matrix: load-time
+  // Every virtual def, switched on or off, with the matrix it mixes under,
+  // for the contact matrices to resolve. A switched-off one is kept because a
+  // follow rule may name it. Includes defs that named no matrix: load-time
   // resolution reports them rather than letting them quietly pick up the
   // scenario default.
   std::vector<VirtualEncounterMatrix> virtualMatrices() const;
@@ -144,6 +147,7 @@ class EncounterPlan {
   std::vector<PlannedGroup> groups_;
   std::array<int16_t, 256> index_by_type_id_ = emptyIndex();
   std::vector<bool> is_visit_schedule_;  // indexed by schedule type
+  std::vector<VirtualEncounterMatrix> switched_off_virtual_matrices_;
 
   static std::array<int16_t, 256> emptyIndex() {
     std::array<int16_t, 256> index;

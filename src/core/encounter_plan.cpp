@@ -6,8 +6,12 @@ namespace june {
 
 EncounterPlan::EncounterPlan(std::vector<EncounterType> types,
                              std::vector<PlannedGroup> groups,
-                             const std::vector<int16_t>& extra_visit_schedules)
-    : types_(std::move(types)), groups_(std::move(groups)) {
+                             const std::vector<int16_t>& extra_visit_schedules,
+                             std::vector<VirtualEncounterMatrix>
+                                 extra_virtual_matrices)
+    : types_(std::move(types)),
+      groups_(std::move(groups)),
+      switched_off_virtual_matrices_(std::move(extra_virtual_matrices)) {
   auto markVisit = [this](int16_t schedule_idx) {
     if (schedule_idx < 0) return;
     const auto hop = static_cast<size_t>(schedule_idx);
@@ -30,7 +34,8 @@ EncounterPlan::EncounterPlan(std::vector<EncounterType> types,
 }
 
 std::vector<VirtualEncounterMatrix> EncounterPlan::virtualMatrices() const {
-  std::vector<VirtualEncounterMatrix> matrices;
+  std::vector<VirtualEncounterMatrix> matrices =
+      switched_off_virtual_matrices_;
   for (const EncounterType& type : types_) {
     if (type.is_virtual)
       matrices.push_back({type.type_id, type.virtual_matrix_name});

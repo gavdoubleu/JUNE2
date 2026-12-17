@@ -70,3 +70,16 @@ TEST_CASE("encounter plan: virtual types list the matrix they mix under") {
   CHECK(matrices[1].encounter_type_id == 6);
   CHECK(matrices[1].matrix_name == "unnamed");
 }
+
+TEST_CASE("encounter plan: a switched-off virtual def keeps its matrix") {
+  EncounterType on = typeOf("on", 5);
+  on.is_virtual = true;
+  on.virtual_matrix_name = "on";
+  const EncounterPlan plan({on}, {}, {}, {{7, "call"}});
+  CHECK(plan.find(7) == nullptr);
+  const auto matrices = plan.virtualMatrices();
+  REQUIRE(matrices.size() == 2);
+  CHECK(matrices[0].encounter_type_id == 7);
+  CHECK(matrices[0].matrix_name == "call");
+  CHECK(matrices[1].encounter_type_id == 5);
+}

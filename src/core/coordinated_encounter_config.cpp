@@ -253,6 +253,7 @@ void CoordinatedEncounterConfig::resolve(
   // Defs are already sorted by priority (done in config_loader).
   std::vector<EncounterType> types;
   std::vector<int16_t> switched_off_visit_schedules;
+  std::vector<VirtualEncounterMatrix> switched_off_virtual_matrices;
   uint64_t rng_stream = 0;
   for (const auto& enc : encounters) {
     EncounterType type;
@@ -358,15 +359,22 @@ void CoordinatedEncounterConfig::resolve(
     // counts as a visit: a resumed checkpoint may hold someone mid-trip.
     if (enc.enabled) {
       types.push_back(std::move(type));
-    } else if (type.visit_hop) {
-      switched_off_visit_schedules.push_back(type.visit_hop->schedule_idx);
+    } else {
+      if (type.visit_hop)
+        switched_off_visit_schedules.push_back(type.visit_hop->schedule_idx);
+      // A follow rule may still tag followers with this id at a virtual
+      // venue, so its matrix must resolve.
+      if (type.is_virtual)
+        switched_off_virtual_matrices.push_back(
+            {type.type_id, type.virtual_matrix_name});
     }
   }
 
   // One type per id, so every reader keyed on the id agrees on its type. The
   // id comes from the name, and checkDefs refused repeated names.
   plan_ = EncounterPlan(std::move(types), std::move(groups),
-                        switched_off_visit_schedules);
+                        switched_off_visit_schedules,
+                        std::move(switched_off_virtual_matrices));
 }
 
 }  // namespace june
