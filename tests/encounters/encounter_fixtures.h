@@ -4,6 +4,7 @@
 // encounter tests. Header-only and inline: every test file links into the one
 // june_tests binary.
 
+#include <deque>
 #include <memory>
 #include <set>
 #include <string>
@@ -58,8 +59,8 @@ using SlotList =
 struct EncounterTestWorld {
   WorldState world;
   Config config;
-  // People point into this, so it must outlive them.
-  std::vector<ScheduleType> schedule_storage;
+  // People point into this: a deque, so appending moves no schedule.
+  std::deque<ScheduleType> schedule_storage;
 };
 
 struct EncounterWorldOptions {
@@ -252,8 +253,7 @@ inline TimeSlot allDaySlot(const std::string& name,
   return slot;
 }
 
-// Gives one person a workday-only schedule. Appends to schedule_storage, so
-// it may move schedules other people already point at.
+// Gives one person a workday-only schedule.
 inline ScheduleType& scheduleOne(EncounterTestWorld& tw, PersonId person_id,
                                  const std::string& schedule_name,
                                  const SlotList& workday_slots) {
