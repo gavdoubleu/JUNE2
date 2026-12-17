@@ -58,111 +58,16 @@
 #include "core/config.h"
 #include "core/world_state.h"
 #include "doctest.h"
+#include "encounters/encounter_fixtures.h"
 #include "policy_test_helpers.h"
 #include "simulation/encounters/coordinated_encounter_manager.h"
 #include "test_utils.h"
 #include "transmission_fixtures.h"
 
 using namespace june;
+using namespace june::encounter_fixtures;
 
-// The manager's negotiation steps, one at a time; the simulator only ever
-// calls negotiateDay.
-namespace june {
-struct CoordinatedEncounterManagerTestAccess {
-  static void resetDaily(CoordinatedEncounterManager& cem) { cem.resetDaily(); }
-  static void generateProposals(CoordinatedEncounterManager& cem, int day,
-                                std::vector<EncounterProposal>& out,
-                                int day_type_idx) {
-    cem.generateProposals(day, out, day_type_idx);
-  }
-  static void processProposals(
-      CoordinatedEncounterManager& cem,
-      const std::vector<EncounterProposal>& in_proposals,
-      const std::vector<EncounterProposal>& host_proposals,
-      std::vector<EncounterReply>& out, int day_type_idx) {
-    cem.processProposals(in_proposals, host_proposals, out, day_type_idx);
-  }
-  static void finalizeEncounters(CoordinatedEncounterManager& cem,
-                                 const std::vector<EncounterReply>& replies,
-                                 std::vector<CoordinatedEncounter>& out) {
-    cem.finalizeEncounters(replies, out);
-  }
-};
-}  // namespace june
-using Steps = CoordinatedEncounterManagerTestAccess;
-
-// =============================================================================
-// Test Helper: Builds a fully wired WorldState + Config for encounter tests.
-//
-// This avoids duplicating setup boilerplate across 25+ tests. Every test can
-// call this with specific parameters and get a consistent, valid world.
-// =============================================================================
-
-struct EncounterTestWorld {
-  WorldState world;
-  Config config;
-
-  // Static schedule storage (must outlive WorldState pointers)
-  std::vector<ScheduleType> schedule_storage;
-};
-
-// Helper: Resolve all pre-cached indices in the test world.
-// Must be called after any config/schedule changes and before creating the CEM.
-static void resolveTestWorld(EncounterTestWorld& tw) {
-  // Resolve config-level caches (encounter defs, contact matrices, etc.)
-  tw.config.resolve(tw.world);
-
-  // Resolve schedule_storage TimeSlot masks (these are stored outside
-  // config.schedule)
-  // Day type order for tests: workday=0, rest_day=1
-  static const std::vector<std::string> test_day_type_names = {"workday",
-                                                               "rest_day"};
-  for (auto& sched : tw.schedule_storage) {
-    auto resolveSlots = [&](std::vector<TimeSlot>& slots) {
-      for (auto& slot : slots) {
-        slot.allowed_activity_mask = 0;
-        slot.allowed_activity_indices.clear();
-        for (const auto& act : slot.allowed_activities) {
-          int idx = tw.world.getActivityIndex(act);
-          if (idx >= 0 && idx < 32) {
-            slot.allowed_activity_mask |= (1u << idx);
-            slot.allowed_activity_indices.push_back(static_cast<int16_t>(idx));
-          }
-        }
-      }
-    };
-    for (auto& [dt_name, slots_vec] : sched.slots_by_day_type) {
-      resolveSlots(slots_vec);
-    }
-    // Rebuild slots_by_day_type_idx using fixed test order
-    sched.slots_by_day_type_idx.clear();
-    for (const auto& name : test_day_type_names) {
-      auto it = sched.slots_by_day_type.find(name);
-      sched.slots_by_day_type_idx.push_back(
-          it != sched.slots_by_day_type.end() ? &it->second : nullptr);
-    }
-  }
-}
-
-/**
- * Creates a minimal but complete world for testing coordinated encounters.
- *
- * @param num_people      Number of people to create (IDs 0..N-1)
- * @param num_venues      Number of physical venues (IDs 100..100+N-1)
- * @param venue_type_name The venue type name for physical venues (e.g., "pub")
- * @param add_network     If non-empty, creates a network with this name
- * connecting all people pairwise (for small N) or sequentially.
- * @param encounter_name  Name of the encounter definition to create
- * @param is_virtual      Whether the encounter is virtual
- * @param virtual_matrix  Contact matrix name for virtual encounters
- * @param trigger_slots   Schedule slots that trigger this encounter (e.g.,
- * {"leisure"})
- * @param invite_dist    InviteDistribution config (type, mean/p/count)
- * @param proposal_prob   Probability of proposing (default 1.0 for
- * deterministic tests)
- * @param acceptance_prob Probability of accepting (default 1.0 for
- * deterministic tests)
- */
+// Old positional forms, kept only until this file is split away.
 static EncounterTestWorld buildEncounterWorld(
     int num_people, int num_venues, const std::string& venue_type_name,
     const std::string& network_name, const std::string& encounter_name,
@@ -170,227 +75,32 @@ static EncounterTestWorld buildEncounterWorld(
     const std::vector<std::string>& trigger_slots,
     const InviteDistribution& invite_dist, double proposal_prob = 1.0,
     double acceptance_prob = 1.0) {
-  EncounterTestWorld tw;
-
-  // ---- Registries ----
-  tw.world.activity_names = {"residence", "work", "leisure"};
-  tw.world.venue_type_names = {"home", "office", venue_type_name};
-  tw.world.geo_level_names = {"city"};
-  tw.world.person_property_names = {"age", "sex"};
-
-  // Encounter type registry (needed by generateProposals for encounter_type_id)
-  tw.world.encounter_type_names = {encounter_name};
-
-  // ---- Geography ----
-  GeographicalUnit gu;
-  gu.id = 0;
-  gu.name = "TestCity";
-  gu.level_id = 0;
-  gu.parent_id = -1;
-  tw.world.geo_units.push_back(gu);
-
-  // ---- Venues ----
-  // Physical venue type index = 2 (the third entry in venue_type_names)
-  int venue_type_id = 2;
-  for (int i = 0; i < num_venues; ++i) {
-    Venue v;
-    v.id = 100 + i;
-    v.type_id = venue_type_id;
-    v.geo_unit_id = 0;
-    tw.world.venues.push_back(v);
-  }
-
-  // ---- People ----
-  for (int i = 0; i < num_people; ++i) {
-    Person& p = tw.world.people.emplace_back();
-    p.id = i;
-    p.age = 25.0f + i;
-    p.sex = (i % 2 == 0) ? Sex::MALE : Sex::FEMALE;
-    p.geo_unit_id = 0;
-  }
-
-  // ---- Network (connect all pairs for small N, or chain for large N) ----
-  if (!network_name.empty()) {
-    std::vector<std::pair<PersonId, PersonId>> pairs;
-    if (num_people < 2) {
-      // A registered network nobody belongs to.
-    } else if (num_people <= 10) {
-      // Full mesh for small populations
-      for (int i = 0; i < num_people; ++i) {
-        for (int j = i + 1; j < num_people; ++j) {
-          pairs.push_back({i, j});
-        }
-      }
-    } else {
-      // Chain for large populations (each person connected to next)
-      for (int i = 0; i < num_people - 1; ++i) {
-        pairs.push_back({i, i + 1});
-      }
-    }
-    TestWorldFactory::addNetwork(tw.world, network_name, pairs);
-  }
-
-  // ---- Link people to activities (activity_meta) ----
-  // First, give every person a home venue for "residence" (activity index 0)
-  int residence_act_idx = 0;  // "residence" is first in activity_names
-  int home_type_id = 0;       // "home" is first in venue_type_names
-  for (int i = 0; i < num_people; ++i) {
-    Venue home;
-    home.id = i;  // Home venue ID = person ID
-    home.type_id = home_type_id;
-    home.geo_unit_id = 0;
-    home.is_residence = true;
-    tw.world.venues.push_back(home);
-  }
-
-  for (auto& p : tw.world.people) {
-    int meta_count = 1;                  // Residence always
-    if (num_venues > 0) meta_count = 2;  // + physical venue
-
-    p.activity_meta_start =
-        static_cast<uint32_t>(tw.world.activity_meta.size());
-    p.activity_meta_count = meta_count;
-
-    // Residence activity
-    Person::ActivityMeta res_meta;
-    res_meta.activity_index = static_cast<int16_t>(residence_act_idx);
-    res_meta.venue_start =
-        static_cast<uint32_t>(tw.world.activity_venues.size());
-    res_meta.venue_count = 1;
-    tw.world.activity_meta.push_back(res_meta);
-    tw.world.activity_venues.push_back({p.id, 0});  // Home venue ID = person ID
-
-    // Physical venue activity (if venues exist)
-    if (num_venues > 0) {
-      Person::ActivityMeta phys_meta;
-      phys_meta.activity_index = static_cast<int16_t>(venue_type_id);
-      phys_meta.venue_start =
-          static_cast<uint32_t>(tw.world.activity_venues.size());
-      phys_meta.venue_count = 1;
-      tw.world.activity_meta.push_back(phys_meta);
-      // Link to the first encounter venue (ID = 100), not a home venue.
-      // venues[0..num_venues-1] are the encounter venues with the right type.
-      tw.world.activity_venues.push_back({100, 0});
-    }
-  }
-
-  tw.world.buildIndices();
-
-  // ---- Config ----
-  tw.config.coordinated_encounters.enabled = true;
-  tw.config.simulation.random_seed = 42;
-
-  CoordinatedEncounterDef def;
-  def.name = encounter_name;
-  def.enabled = true;
-  def.network = network_name;
-  def.trigger_slots = trigger_slots;
-  def.is_virtual = is_virtual;
-  def.virtual_contact_matrix = virtual_matrix;
-  def.proposal_probability = proposal_prob;
-  def.invite_distribution = invite_dist;
-  def.acceptance_probability = acceptance_prob;
-
-  if (!is_virtual) {
-    def.allowed_venues = {venue_type_name};
-  }
-
-  tw.config.coordinated_encounters.encounters = {def};
-
-  // ---- Contact Matrices (needed for cached virtual venue IDs) ----
-  tw.config.contact_matrices.matrices["home"] = ContactMatrix();
-  tw.config.contact_matrices.matrices["office"] = ContactMatrix();
-  tw.config.contact_matrices.matrices[venue_type_name] = ContactMatrix();
-  if (!virtual_matrix.empty()) {
-    tw.config.contact_matrices.matrices[virtual_matrix] = ContactMatrix();
-  }
-
-  // Resolve config caches (encounter type IDs, trigger masks, venue masks,
-  // etc.)
-  tw.config.resolve(tw.world);
-
-  return tw;
+  EncounterWorldOptions options;
+  options.people = num_people;
+  options.venues = num_venues;
+  options.venue_type = venue_type_name;
+  options.network = network_name;
+  options.name = encounter_name;
+  options.is_virtual = is_virtual;
+  options.virtual_matrix = virtual_matrix;
+  options.trigger = trigger_slots;
+  options.invites = invite_dist;
+  options.proposal_probability = proposal_prob;
+  options.acceptance_probability = acceptance_prob;
+  return june::encounter_fixtures::buildEncounterWorld(options);
 }
 
-// Rebuilds the encounter plan from the defs. The plan is a snapshot taken at
-// resolve, so a test that edits a def after building its world resolves
-// again before anything reads the plan.
-static void resolveEncounters(EncounterTestWorld& tw) {
-  tw.config.coordinated_encounters.resolve(tw.world, tw.config.contact_matrices,
-                                           tw.config.schedule);
+static ScheduleType& addSchedule(EncounterTestWorld& tw, PersonId person_id,
+                                 const std::string& sched_name,
+                                 const SlotList& slots) {
+  return scheduleOne(tw, person_id, sched_name, slots);
 }
 
-/**
- * Assigns a schedule to a person.
- *
- * The schedule_storage vector must outlive the Person (use EncounterTestWorld).
- */
-static ScheduleType& addSchedule(
-    EncounterTestWorld& tw, PersonId person_id, const std::string& sched_name,
-    const std::vector<std::pair<std::string, std::vector<std::string>>>&
-        slots) {
-  ScheduleType sched;
-  sched.name = sched_name;
-  for (const auto& [slot_name, activities] : slots) {
-    TimeSlot ts;
-    ts.name = slot_name;
-    ts.start = "00:00";
-    ts.end = "23:59";
-    ts.allowed_activities = activities;
-    sched.slots_by_day_type["workday"].push_back(ts);
-  }
-  tw.schedule_storage.push_back(sched);
-  ScheduleType* ptr = &tw.schedule_storage.back();
-
-  auto it = tw.world.person_index.find(person_id);
-  if (it != tw.world.person_index.end()) {
-    tw.world.people[it->second].cached_schedule_type_ = ptr;
-  }
-
-  // Resolve TimeSlot masks on the newest schedule
-  resolveTestWorld(tw);
-
-  return tw.schedule_storage.back();
-}
-
-/**
- * Assigns the same schedule to all people in the world.
- * Optionally specify different weekend slots.
- */
-static void addScheduleToAll(
-    EncounterTestWorld& tw, const std::string& sched_name,
-    const std::vector<std::pair<std::string, std::vector<std::string>>>& slots,
-    const std::vector<std::pair<std::string, std::vector<std::string>>>&
-        rest_day_slots = {}) {
-  ScheduleType sched;
-  sched.name = sched_name;
-  for (const auto& [slot_name, activities] : slots) {
-    TimeSlot ts;
-    ts.name = slot_name;
-    ts.start = "00:00";
-    ts.end = "23:59";
-    ts.allowed_activities = activities;
-    sched.slots_by_day_type["workday"].push_back(ts);
-  }
-  // If rest_day_slots provided, use those; otherwise copy workday slots
-  const auto& wknd = rest_day_slots.empty() ? slots : rest_day_slots;
-  for (const auto& [slot_name, activities] : wknd) {
-    TimeSlot ts;
-    ts.name = slot_name;
-    ts.start = "00:00";
-    ts.end = "23:59";
-    ts.allowed_activities = activities;
-    sched.slots_by_day_type["rest_day"].push_back(ts);
-  }
-  tw.schedule_storage.push_back(sched);
-  ScheduleType* ptr = &tw.schedule_storage.back();
-
-  for (auto& p : tw.world.people) {
-    p.cached_schedule_type_ = ptr;
-  }
-
-  // Resolve TimeSlot masks on the newest schedule
-  resolveTestWorld(tw);
+static void addScheduleToAll(EncounterTestWorld& tw,
+                             const std::string& sched_name,
+                             const SlotList& slots,
+                             const SlotList& rest_day_slots = {}) {
+  scheduleAll(tw, sched_name, slots, rest_day_slots);
 }
 
 // =============================================================================
@@ -1703,206 +1413,6 @@ TEST_CASE(
 // These tests replicate the injection loop from simulator.cpp to verify
 // policy enforcement without needing the full Simulator.
 // =============================================================================
-
-#include "epidemiology/disease.h"
-#include "epidemiology/policy.h"
-#include "simulation/encounters/eligibility.h"
-
-/**
- * Drives Simulator::injectCoordinatedEncountersIntoSlot without a Simulator.
- *
- * Pass 1 is the production seam (june::encounters::computeLocalEligibility);
- * only the pass-2 injection stamp is reproduced here, minus the MPI-only
- * global exchange and virtual-venue registration.
- *
- * @param encounters     Finalized encounters
- * @param time_slot      Which time slot to inject for
- * @param locations      Current person locations (modified in place)
- * @param world          WorldState for person lookups
- * @param config         Config for encounter definitions
- * @param policy_manager PolicyManager to check overrides (may be nullptr)
- * @param current_time   Simulation time for policy checks
- *
- * @return Set of PersonIds that were successfully injected into encounter
- * venues
- */
-static std::set<PersonId> simulateEncounterInjection(
-    const std::vector<CoordinatedEncounter>& encounters, int time_slot,
-    std::vector<PersonLocation>& locations, WorldState& world,
-    const Config& config, PolicyManager* policy_manager, double current_time) {
-  std::set<PersonId> injected;
-
-  // The production agenda is already split by slot.
-  std::vector<CoordinatedEncounter> slot_agenda;
-  for (const auto& enc : encounters)
-    if (enc.slot == time_slot) slot_agenda.push_back(enc);
-
-  // Pass 1: the real production eligibility computation.
-  auto slot_encounters = june::encounters::computeLocalEligibility(
-      slot_agenda, current_time, config.coordinated_encounters.plan(), world,
-      locations, policy_manager);
-
-  // Pass 2: inject the encounters that met their threshold.
-  for (const auto& eligibility : slot_encounters) {
-    const auto& enc = slot_agenda[eligibility.encounter_idx];
-    if (eligibility.local_eligible < eligibility.min_required) continue;
-    for (size_t array_idx : eligibility.eligible_indices) {
-      locations[array_idx].venue_id = enc.venue_id;
-      locations[array_idx].encounter_type_id = enc.encounter_type_id;
-      injected.insert(world.people[array_idx].id);
-    }
-  }
-  return injected;
-}
-
-/**
- * Helper: Creates a minimal Disease with just the symptom tags we need.
- * Real diseases have complex trajectories; we only need symptom IDs for
- * policies.
- */
-static std::unique_ptr<Disease> createMinimalDisease(
-    const std::vector<std::string>& symptom_names) {
-  std::vector<SymptomTag> tags;
-  for (size_t i = 0; i < symptom_names.size(); ++i) {
-    SymptomTag tag;
-    tag.name = symptom_names[i];
-    tag.value = static_cast<int>(i);
-    tag.id = static_cast<uint16_t>(i);
-    tags.push_back(tag);
-  }
-
-  DiseaseStageSettings settings;
-  settings.fatality_stages = {};
-  settings.recovered_stages = {};
-
-  TransmissionParams tx;
-  OutcomeRates rates;
-
-  // One path through every stage, each long, so a person can be placed in any
-  // of them with a start stage
-  TrajectoryDefinition all;
-  all.selection_key = "all";
-  for (const auto& name : symptom_names)
-    all.stages.push_back({name, {"constant", {{"value", 1000.0}}}});
-
-  return std::make_unique<Disease>("test_disease", tags, settings,
-                                   std::vector<TrajectoryDefinition>{all},
-                                   rates, tx);
-}
-
-/**
- * Helper: Gives a person a fake infection at the given symptom stage.
- * We manually construct the InfectionTrajectory to avoid needing Disease
- * trajectory generation (which requires outcome rates, etc.)
- */
-static void infect(Person& p, Disease* disease, uint16_t symptom_id,
-                   double time) {
-  // Create a minimal infection using the Disease constructor
-  p.infection = std::make_unique<Infection>(
-      disease, time, &p, 42, kNoTransmissionContext, nullptr, "", -1, "all",
-      disease->getSymptomName(symptom_id));
-  // Override the trajectory with a single fixed stage
-  // Access the internal trajectory by creating a new infection with known state
-  // Since Infection's trajectory is private, we'll use a workaround:
-  // The Infection constructor generates a trajectory, but for testing we need
-  // a specific symptom. We'll set infection_time early enough that the
-  // symptom has transitioned.
-  //
-  // Actually, due to the Infection class being complex, let's just set it
-  // with the right time so getCurrentSymptomId returns what we want.
-  // We'll create a custom approach using the trajectory transition mechanism.
-}
-
-/**
- * Helper: Creates a PolicyManager with a simple SymptomPolicy that
- * overrides a specific activity to "residence" when triggered by a symptom.
- */
-static void addSymptomIsolationPolicy(PolicyManager& pm, WorldState& world,
-                                      Disease& disease,
-                                      const std::string& trigger_symptom,
-                                      const std::string& override_activity,
-                                      double compliance_rate = 1.0) {
-  SymptomPolicy sp;
-  sp.name = "test_isolation";
-  sp.trigger_symptoms = {trigger_symptom};
-
-  sp.action.override_activities = {override_activity};
-  sp.action.replacement_activity = "residence";
-  sp.action.compliance_rate = compliance_rate;
-
-  pm.addSymptomPolicy(sp);
-  pm.resolveAll(disease);
-}
-
-/**
- * Helper: Creates a PolicyManager with a simple TemporalPolicy (lockdown)
- * that overrides all activities to "residence" during a time window.
- */
-static void addLockdownPolicy(
-    PolicyManager& pm, WorldState& world, double start_time, double end_time,
-    double compliance_rate = 1.0,
-    const std::vector<ActivityExemption>& exemptions = {}) {
-  TemporalPolicy tp;
-  tp.name = "test_lockdown";
-  tp.window.start_time = start_time;
-  tp.window.end_time = end_time;
-
-  tp.action.override_all = true;
-  tp.action.replacement_activity = "residence";
-  tp.action.replacement_activity_index =
-      static_cast<int16_t>(world.getActivityIndex("residence"));
-  tp.action.compliance_rate = compliance_rate;
-  tp.action.exemptions = exemptions;
-
-  pm.addTemporalPolicy(tp);
-  // Note: temporal policies don't need disease for resolve
-}
-
-/**
- * Helper: Creates a TemporalPolicy overriding named activities to "residence",
- * optionally restricted to a set of venue types (the Phase 1 restrict-to gate).
- * Pass an empty venue_types for the activity-only behaviour that predates the
- * gate. Resolving needs a Disease, so one is created and returned to the
- * caller to keep alive.
- */
-static std::unique_ptr<Disease> addVenueGatedPolicy(
-    PolicyManager& pm, WorldState& world,
-    const std::vector<std::string>& activities,
-    const std::vector<std::string>& venue_types, double start_time,
-    double end_time) {
-  TemporalPolicy tp;
-  tp.name = "close_pubs";
-  tp.window.start_time = start_time;
-  tp.window.end_time = end_time;
-
-  tp.action.override_activities.insert(activities.begin(), activities.end());
-  tp.action.override_venue_types.insert(venue_types.begin(), venue_types.end());
-  tp.action.replacement_activity = "residence";
-  tp.action.replacement_activity_index =
-      static_cast<int16_t>(world.getActivityIndex("residence"));
-  tp.action.compliance_rate = 1.0;
-
-  pm.addTemporalPolicy(tp);
-  auto disease = createMinimalDisease({"healthy"});
-  pm.resolveAll(*disease);
-  return disease;
-}
-
-/**
- * Helper: Sets up initial locations with everyone at residence.
- */
-static std::vector<PersonLocation> initLocations(WorldState& world) {
-  std::vector<PersonLocation> locations(world.people.size());
-  int residence_idx = world.getActivityIndex("residence");
-  for (size_t i = 0; i < world.people.size(); ++i) {
-    locations[i].person_id = world.people[i].id;
-    locations[i].venue_id = 0;  // Home
-    locations[i].subset_index = 0;
-    locations[i].activity_index = static_cast<int16_t>(residence_idx);
-    locations[i].encounter_type_id = 255;  // None
-  }
-  return locations;
-}
 
 TEST_CASE(
     "4a3. Full Pipeline: min_attendees counts the whole meeting, so a "
@@ -3376,22 +2886,6 @@ TEST_CASE(
 //     frequency table entirely)
 //   - Budget state leaking across days (wrong daily rates)
 // =============================================================================
-
-// Add a frequency_group to the config with a single row matching all people.
-static void installFrequencyGroup(EncounterTestWorld& tw,
-                                  const std::string& group_name,
-                                  double daily_probability) {
-  FrequencyGroup fg;
-  fg.name = group_name;
-  fg.csv_path = "";
-  fg.rate_column = "";
-  fg.rate_unit = "per_day";
-  FrequencyRow row;
-  row.criteria = {};  // empty criteria → matches every person
-  row.daily_probability = daily_probability;
-  fg.rows.push_back(row);
-  tw.config.coordinated_encounters.frequency_groups[group_name] = fg;
-}
 
 TEST_CASE(
     "freq_group — a row filter the world cannot answer is a config error") {
