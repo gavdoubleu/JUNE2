@@ -192,6 +192,7 @@ set(JUNE_CORE_SOURCES
     src/simulation/encounters/encounter_daily_stats.cpp
     src/simulation/encounters/encounter_exchange.cpp
     src/simulation/encounters/eligibility.cpp
+    src/simulation/encounters/injection.cpp
     src/simulation/encounters/visit_hop.cpp
     src/simulation/checkpoint_manifest/checkpoint_manifest.cpp
     src/simulation/checkpoint_datasets/chunked_dataset.cpp
@@ -431,6 +432,7 @@ if(BUILD_TESTING)
       encounters/test_encounter_replies
       encounters/test_encounter_pipeline
       encounters/test_encounter_eligibility
+      encounters/test_encounter_injection
       encounters/test_encounter_rates
       encounters/test_encounter_config
       encounters/test_daily_agenda
