@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include "core/world_state.h"
@@ -179,22 +180,52 @@ struct Held {
   encounters::EncounterEligibility ee;
 };
 
+// The exchange's answer for an encounter, as exchangeGlobalEligibility gives
+// it when it carries ids
+encounters::GlobalEligibility idsFor(const Held& h, Ids ids) {
+  encounters::GlobalEligibility global;
+  global.carries_ids = true;
+  global.counts[encounterKey(h.enc)] = static_cast<int>(ids.size());
+  global.ids[encounterKey(h.enc)] = std::move(ids);
+  return global;
+}
+
+encounters::GlobalEligibility idsCarried() {
+  encounters::GlobalEligibility global;
+  global.carries_ids = true;
+  return global;
+}
+
+// What the simulator hands the Contact window
+std::vector<InjectedEncounter> injected(
+    const std::vector<encounters::GoingAheadEncounter>& going) {
+  std::vector<InjectedEncounter> out;
+  for (const auto& g : going)
+    out.push_back({g.encounter->host_id, g.encounter->encounter_type_id,
+                   static_cast<uint8_t>(g.encounter->slot),
+                   g.eligible_on_every_rank});
+  return out;
+}
+
 }  // namespace
 
 TEST_CASE(
     "Encounters - one below its threshold is cancelled and recorded nowhere") {
   const WorldState w = worldOf(0, 9);
   const Held h(w, {1, 2, 3}, {1, 2}, 3);
-  const auto out = encounters::goingAhead({h.ee}, w, {});
+  const auto out = encounters::goingAhead({h.ee}, idsCarried(), w);
   CHECK(out.empty());
 }
 
 TEST_CASE("Encounters - one that meets its threshold lists who was eligible") {
   const WorldState w = worldOf(0, 9);
   const Held h(w, {1, 2, 3}, {1, 2, 3}, 3);
-  const auto out = encounters::goingAhead({h.ee}, w, {});
+  const auto out = encounters::goingAhead({h.ee}, idsCarried(), w);
   REQUIRE(out.size() == 1);
-  CHECK(out[0].eligible == Ids{1, 2, 3});
+  CHECK(out[0].encounter == &h.enc);
+  CHECK(out[0].type == &h.type);
+  CHECK(out[0].eligible_on_every_rank == Ids{1, 2, 3});
+  CHECK(out[0].local_attendees == h.ee.eligible_indices);
 }
 
 TEST_CASE("Encounters - the threshold counts the people on every rank") {
@@ -202,14 +233,33 @@ TEST_CASE("Encounters - the threshold counts the people on every rank") {
   // reported come with the exchange. Two local people alone would fall short.
   const WorldState w = worldOf(0, 3);
   const Held h(w, {1, 2, 5}, {1, 2}, 3);
-  encounters::GlobalEligibleIds remote;
-  remote[encounterKey(h.enc)] = {1, 2, 5};
-  const auto out = encounters::goingAhead({h.ee}, w, remote);
+  const auto out = encounters::goingAhead({h.ee}, idsFor(h, {1, 2, 5}), w);
   REQUIRE(out.size() == 1);
-  CHECK(out[0].eligible == Ids{1, 2, 5});
+  CHECK(out[0].eligible_on_every_rank == Ids{1, 2, 5});
   // And the same encounter when the other rank's person is not eligible
-  remote[encounterKey(h.enc)] = {1, 2};
-  CHECK(encounters::goingAhead({h.ee}, w, remote).empty());
+  CHECK(encounters::goingAhead({h.ee}, idsFor(h, {1, 2}), w).empty());
+}
+
+TEST_CASE("Encounters - one exchanged goes ahead with no one eligible here") {
+  // Every eligible person is on another rank. This rank still learns the
+  // encounter goes ahead, with no local attendee, so it can host it.
+  const WorldState w = worldOf(0, 3);
+  const Held h(w, {1, 5, 6}, {}, 2);
+  encounters::GlobalEligibility global;
+  global.counts[encounterKey(h.enc)] = 2;
+  const auto out = encounters::goingAhead({h.ee}, global, w);
+  REQUIRE(out.size() == 1);
+  CHECK(out[0].encounter == &h.enc);
+  CHECK(out[0].local_attendees.empty());
+}
+
+TEST_CASE("Encounters - without ids carried, who was eligible is left empty") {
+  const WorldState w = worldOf(0, 9);
+  const Held h(w, {1, 2, 3}, {1, 2, 3}, 3);
+  const auto out = encounters::goingAhead({h.ee}, {}, w);
+  REQUIRE(out.size() == 1);
+  CHECK(out[0].local_attendees.size() == 3);
+  CHECK(out[0].eligible_on_every_rank.empty());
 }
 
 TEST_CASE("Encounters - a person who stayed home is not an attendee") {
@@ -225,12 +275,12 @@ TEST_CASE("Encounters - a person who stayed home is not an attendee") {
   // The eligibility points into the agenda and plan, so both are named
   const std::vector<CoordinatedEncounter> agenda = {enc};
   const EncounterPlan plan({type}, {});
-  const auto slot = encounters::computeLocalEligibility(agenda, 0.0, plan, w,
-                                                        locations, nullptr);
-  const auto out = encounters::goingAhead(slot, w, {});
+  auto slot = encounters::computeLocalEligibility(agenda, 0.0, plan, w,
+                                                  locations, nullptr);
+  const auto out = encounters::goingAhead(std::move(slot), idsCarried(), w);
   REQUIRE(out.size() == 1);
-  CHECK(out[0].eligible == Ids{1, 3});
-  const auto records = attendance(0, out, {});
+  CHECK(out[0].eligible_on_every_rank == Ids{1, 3});
+  const auto records = attendance(0, injected(out), {});
   REQUIRE(records.size() == 1);
   CHECK(records[0].attendees == Ids{1, 3});
 }

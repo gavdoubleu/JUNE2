@@ -73,20 +73,28 @@ void Simulator::injectCoordinatedEncountersIntoSlot(int time_slot_index) {
   // The ids are only needed by the Contact window, so without it only the
   // counts travel. Every rank reads the same config, so all take one branch.
   const bool want_ids = response_runner_ && response_runner_->windowActive();
-  const encounters::GlobalEligibility global_ids =
+  const encounters::GlobalEligibility global =
       encounters::exchangeGlobalEligibility(slot_encounters, world_, want_ids,
                                             *encounter_exchange_);
 
+  // The one decision which encounters go ahead.
+  const std::vector<encounters::GoingAheadEncounter> going_ahead =
+      encounters::goingAhead(std::move(slot_encounters), global, world_);
+
   // Pass 2: put the people of the going-ahead encounters at them.
-  encounters::injectGoingAhead(slot_encounters, global_ids, world_, locations_,
+  encounters::injectGoingAhead(going_ahead, world_, locations_,
                                *encounter_exchange_);
 
   // Who the going-ahead encounters asked, for the Contact window. The follow
   // step comes next and may still move some of them.
   slot_injected_.clear();
-  if (want_ids)
-    slot_injected_ =
-        encounters::goingAhead(slot_encounters, world_, global_ids.ids);
+  if (!want_ids) return;
+  for (const auto& going : going_ahead) {
+    const auto& enc = *going.encounter;
+    slot_injected_.push_back({enc.host_id, enc.encounter_type_id,
+                              static_cast<uint8_t>(enc.slot),
+                              going.eligible_on_every_rank});
+  }
 }
 
 }  // namespace june

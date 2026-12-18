@@ -453,8 +453,9 @@ inline EncounterType encounterTypeNeeding(int min_attendees) {
 }
 
 // Simulator::injectCoordinatedEncountersIntoSlot without a Simulator: pass 1
-// is the production eligibility seam, pass 2 the local injection stamp (no
-// MPI exchange or virtual-venue registration). Returns who was injected.
+// is the production eligibility seam, then the production goingAhead decision
+// with nothing exchanged, then the local injection stamp (no virtual-venue
+// registration). Returns who was injected.
 inline std::set<PersonId> simulateEncounterInjection(
     const std::vector<CoordinatedEncounter>& encounters, int time_slot,
     std::vector<PersonLocation>& locations, WorldState& world,
@@ -469,12 +470,10 @@ inline std::set<PersonId> simulateEncounterInjection(
       slot_agenda, current_time, config.coordinated_encounters.plan(), world,
       locations, policy_manager);
 
-  for (const auto& eligibility : slot_encounters) {
-    const auto& encounter = *eligibility.encounter;
-    if (static_cast<int>(eligibility.eligible_indices.size()) <
-        eligibility.type->min_attendees)
-      continue;
-    for (size_t array_index : eligibility.eligible_indices) {
+  for (const auto& going : june::encounters::goingAhead(
+           std::move(slot_encounters), {}, world)) {
+    const auto& encounter = *going.encounter;
+    for (size_t array_index : going.local_attendees) {
       locations[array_index].venue_id = encounter.venue_id;
       locations[array_index].encounter_type_id = encounter.encounter_type_id;
       injected.insert(world.people[array_index].id);

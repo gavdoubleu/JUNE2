@@ -33,6 +33,7 @@ GlobalEligibility exchangeGlobalEligibility(
       local.push_back({host, slot, type, world.people[index].id});
   }
   GlobalEligibility out;
+  out.carries_ids = want_ids;
   for (const auto& share : exchange.eligibility(local)) {
     const uint64_t key = encounterKey(share.host, share.slot, share.type);
     if (want_ids)
@@ -47,38 +48,32 @@ GlobalEligibility exchangeGlobalEligibility(
   return out;
 }
 
-int eligibleCountOnEveryRank(const EncounterEligibility& ee,
-                             const GlobalEligibility& global) {
-  const auto found = global.counts.find(encounterKey(*ee.encounter));
-  return found != global.counts.end()
-             ? found->second
-             : static_cast<int>(ee.eligible_indices.size());
-}
+std::vector<GoingAheadEncounter> goingAhead(
+    std::vector<EncounterEligibility> slot_encounters,
+    const GlobalEligibility& global, const WorldState& world) {
+  std::vector<GoingAheadEncounter> out;
+  for (auto& ee : slot_encounters) {
+    const uint64_t key = encounterKey(*ee.encounter);
+    const auto counted = global.counts.find(key);
+    const int eligible = counted != global.counts.end()
+                             ? counted->second
+                             : static_cast<int>(ee.eligible_indices.size());
+    if (eligible < ee.type->min_attendees) continue;
 
-std::vector<PersonId> eligibleOnEveryRank(const EncounterEligibility& ee,
-                                          const WorldState& world,
-                                          const GlobalEligibleIds& remote) {
-  // An encounter with a participant on another rank was exchanged, and the
-  // ids that came back already include this rank's own
-  const auto found = remote.find(encounterKey(*ee.encounter));
-  if (found != remote.end()) return found->second;
-  std::vector<PersonId> ids;
-  for (const size_t index : ee.eligible_indices)
-    ids.push_back(world.people[index].id);
-  std::sort(ids.begin(), ids.end());
-  return ids;
-}
-
-std::vector<InjectedEncounter> goingAhead(
-    const std::vector<EncounterEligibility>& slot_encounters,
-    const WorldState& world, const GlobalEligibleIds& remote) {
-  std::vector<InjectedEncounter> out;
-  for (const auto& ee : slot_encounters) {
-    const auto& enc = *ee.encounter;
-    std::vector<PersonId> ids = eligibleOnEveryRank(ee, world, remote);
-    if (static_cast<int>(ids.size()) < ee.type->min_attendees) continue;
-    out.push_back({enc.host_id, enc.encounter_type_id,
-                   static_cast<uint8_t>(enc.slot), std::move(ids)});
+    std::vector<PersonId> ids;
+    if (global.carries_ids) {
+      // An exchanged encounter's ids already include this rank's own
+      const auto exchanged = global.ids.find(key);
+      if (exchanged != global.ids.end()) {
+        ids = exchanged->second;
+      } else {
+        for (const size_t index : ee.eligible_indices)
+          ids.push_back(world.people[index].id);
+        std::sort(ids.begin(), ids.end());
+      }
+    }
+    out.push_back({ee.encounter, ee.type, std::move(ee.eligible_indices),
+                   std::move(ids)});
   }
   return out;
 }

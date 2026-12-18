@@ -576,14 +576,21 @@ struct Slot {
   std::vector<encounters::EncounterEligibility> held;
 };
 
-// The eligible count the threshold is judged on, for the held encounter with
-// this host, or -1 when this rank does not hold it
-int countFor(const Slot& slot, const encounters::GlobalEligibility& global,
-             PersonId host) {
+// The going-ahead encounters of the slot hosted by host
+std::vector<encounters::GoingAheadEncounter> goingAheadOf(
+    const Slot& slot, const encounters::GlobalEligibility& global,
+    const WorldState& world, PersonId host) {
+  std::vector<encounters::GoingAheadEncounter> out;
+  for (auto& going : encounters::goingAhead(slot.held, global, world))
+    if (going.encounter->host_id == host) out.push_back(std::move(going));
+  return out;
+}
+
+// Whether this rank holds an encounter of host
+bool holds(const Slot& slot, PersonId host) {
   for (const auto& ee : slot.held)
-    if (ee.encounter->host_id == host)
-      return encounters::eligibleCountOnEveryRank(ee, global);
-  return -1;
+    if (ee.encounter->host_id == host) return true;
+  return false;
 }
 
 }  // namespace
@@ -599,20 +606,16 @@ TEST_CASE("Two cross rank encounters of one slot keep their own people") {
   for (const bool want_ids : {false, true}) {
     const auto global = encounters::exchangeGlobalEligibility(
         slot.held, world, want_ids, *ranks.exchange);
-    const int a = countFor(slot, global, 0);
-    const int b = countFor(slot, global, 6);
-    if (a >= 0) CHECK(a == 6);
-    if (b >= 0) CHECK(b == 3);
-    // Who goes ahead is only asked with the ids, as in the injection
-    if (!want_ids) continue;
-    const auto going =
-        encounters::goingAhead(slot.held, world, global.ids);
-    if (a >= 0) {
-      REQUIRE(going.size() == 1);
-      CHECK(going[0].eligible == std::vector<PersonId>{0, 1, 2, 3, 4, 5});
-    } else {
+    CHECK(goingAheadOf(slot, global, world, 6).empty());
+    const auto going = goingAheadOf(slot, global, world, 0);
+    if (!holds(slot, 0)) {
       CHECK(going.empty());
+      continue;
     }
+    REQUIRE(going.size() == 1);
+    if (want_ids)
+      CHECK(going[0].eligible_on_every_rank ==
+            std::vector<PersonId>{0, 1, 2, 3, 4, 5});
   }
 }
 
@@ -628,13 +631,9 @@ TEST_CASE("An encounter on one rank ignores a cross rank one of its slot") {
   for (const bool want_ids : {false, true}) {
     const auto global = encounters::exchangeGlobalEligibility(
         slot.held, world, want_ids, *ranks.exchange);
-    const int b = countFor(slot, global, 30);
-    if (b >= 0) CHECK(b == 3);
-    if (!want_ids) continue;
-    const auto going =
-        encounters::goingAhead(slot.held, world, global.ids);
-    for (const auto& g : going)
-      CHECK(g.eligible == std::vector<PersonId>{0, 1, 2, 3, 4, 5});
+    CHECK(goingAheadOf(slot, global, world, 30).empty());
+    CHECK(goingAheadOf(slot, global, world, 0).size() ==
+          (holds(slot, 0) ? 1u : 0u));
   }
 }
 
@@ -667,18 +666,18 @@ TEST_CASE("A cross rank encounter meets its threshold on the global count") {
   RankExchange ranks(world);
   const auto off = encounters::exchangeGlobalEligibility({ee}, world, false,
                                                          *ranks.exchange);
-  CHECK(encounters::eligibleCountOnEveryRank(ee, off) == 6);
   CHECK(off.ids.empty());
+  CHECK(encounters::goingAhead({ee}, off, world).size() == 1);
 
   const auto on = encounters::exchangeGlobalEligibility({ee}, world, true,
                                                         *ranks.exchange);
-  CHECK(encounters::eligibleCountOnEveryRank(ee, on) == 6);
   if (spread) {
     REQUIRE(on.ids.count(encounterKey(enc)) == 1);
     CHECK(on.ids.at(encounterKey(enc)) ==
           std::vector<PersonId>{0, 1, 2, 3, 4, 5});
   }
-  const auto going = encounters::goingAhead({ee}, world, on.ids);
+  const auto going = encounters::goingAhead({ee}, on, world);
   REQUIRE(going.size() == 1);
-  CHECK(going[0].eligible == std::vector<PersonId>{0, 1, 2, 3, 4, 5});
+  CHECK(going[0].eligible_on_every_rank ==
+        std::vector<PersonId>{0, 1, 2, 3, 4, 5});
 }

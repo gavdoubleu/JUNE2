@@ -7,7 +7,6 @@
 #include "core/config.h"
 #include "core/types.h"
 #include "core/world_state.h"
-#include "epidemiology/contact_window.h"
 #include "epidemiology/policy.h"
 #include "simulation/encounters/coordinated_encounter_types.h"
 #include "simulation/encounters/encounter_exchange.h"
@@ -37,40 +36,44 @@ using GlobalEligibleIds = std::unordered_map<uint64_t, std::vector<PersonId>>;
 
 // What the exchange across ranks returns, for each encounter that has a
 // participant on another rank. counts always holds how many are eligible on
-// every rank; ids holds who, and is filled only when asked for.
+// every rank; ids holds who, and is filled only when carries_ids is set.
 struct GlobalEligibility {
   std::unordered_map<uint64_t, int> counts;
   GlobalEligibleIds ids;
+  bool carries_ids = false;
 };
 
 // Share eligibility across ranks. One (host, slot, type, value) quadruple goes
 // out per encounter with a remote participant: the local count, or with
 // want_ids one quadruple per eligible person. want_ids must be the same on
-// every rank. Collective: every rank calls it, even with nothing to send. With
-// every participant local, as on one rank, nothing goes out and the result is
-// empty.
+// every rank, and becomes the result's carries_ids. Collective: every rank
+// calls it, even with nothing to send. With every participant local, as on
+// one rank, nothing goes out and the result holds no encounter.
 GlobalEligibility exchangeGlobalEligibility(
     const std::vector<EncounterEligibility>& slot_encounters,
     const WorldState& world, bool want_ids, EncounterExchange& exchange);
 
-// The number eligible for the encounter on all ranks, which the threshold is
-// judged on. Falls back to the local count for an encounter that was not
-// exchanged, since then every participant is local.
-int eligibleCountOnEveryRank(const EncounterEligibility& ee,
-                             const GlobalEligibility& global);
+// An encounter that goes ahead. Its pointers borrow as EncounterEligibility's
+// do.
+struct GoingAheadEncounter {
+  const CoordinatedEncounter* encounter = nullptr;
+  const EncounterType* type = nullptr;
+  std::vector<size_t> local_attendees;  // this rank's eligible people
+  // Everyone eligible on every rank, sorted; filled only when the exchange
+  // carried ids
+  std::vector<PersonId> eligible_on_every_rank;
+};
 
-// The people eligible for the encounter on all ranks, and so the count the
-// threshold is judged on.
-std::vector<PersonId> eligibleOnEveryRank(const EncounterEligibility& ee,
-                                          const WorldState& world,
-                                          const GlobalEligibleIds& remote);
-
-// The encounters of the slot that meet their threshold and so go ahead, with
-// everyone eligible for each. An encounter below its threshold is cancelled
-// and appears nowhere.
-std::vector<InjectedEncounter> goingAhead(
-    const std::vector<EncounterEligibility>& slot_encounters,
-    const WorldState& world, const GlobalEligibleIds& remote);
+// The one decision whether each encounter of the slot goes ahead: its count
+// of eligible people on every rank meets its type's min_attendees. The count
+// is the exchanged one for an encounter with a participant on another rank,
+// otherwise the local one, since then every participant is local. An
+// encounter goes ahead even with no eligible person on this rank. One below
+// its threshold is cancelled and appears nowhere. Results keep the slot's
+// (agenda) order.
+std::vector<GoingAheadEncounter> goingAhead(
+    std::vector<EncounterEligibility> slot_encounters,
+    const GlobalEligibility& global, const WorldState& world);
 
 // Per-encounter, compute the local participants who survive the alive +
 // policy-block checks. daily_encounters is one slot's agenda.

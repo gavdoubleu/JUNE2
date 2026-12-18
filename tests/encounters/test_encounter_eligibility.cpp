@@ -416,6 +416,8 @@ TEST_CASE("eligibility: on one rank nothing is shared, so local counts stand") {
         {ee}, tw.world, want_ids, exchange);
     CHECK(global.counts.empty());
     CHECK(global.ids.empty());
-    CHECK(encounters::eligibleCountOnEveryRank(ee, global) == 2);
+    const auto going = encounters::goingAhead({ee}, global, tw.world);
+    REQUIRE(going.size() == 1);
+    CHECK(going[0].local_attendees == std::vector<size_t>{0, 1});
   }
 }

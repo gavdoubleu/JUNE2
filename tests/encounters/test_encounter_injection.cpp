@@ -62,17 +62,18 @@ struct Injected {
   FakeEncounterExchange exchange;
 };
 
-// Pass 1 then pass 2 on one rank: nothing exchanged, no policy.
+// Pass 1, the decision, then pass 2 on one rank: nothing exchanged, no policy.
 void inject(EncounterTestWorld& tw, const CoordinatedEncounter& encounter,
             Injected& out,
             const encounters::GlobalEligibility& global = {}) {
   out.locations = initLocations(tw.world);
   const std::vector<CoordinatedEncounter> slot_agenda = {encounter};
   const auto& plan = tw.config.coordinated_encounters.plan();
-  const auto slot_encounters = encounters::computeLocalEligibility(
+  auto slot_encounters = encounters::computeLocalEligibility(
       slot_agenda, 0.0, plan, tw.world, out.locations, nullptr);
-  encounters::injectGoingAhead(slot_encounters, global, tw.world,
-                               out.locations, out.exchange);
+  encounters::injectGoingAhead(
+      encounters::goingAhead(std::move(slot_encounters), global, tw.world),
+      tw.world, out.locations, out.exchange);
 }
 
 }  // namespace
