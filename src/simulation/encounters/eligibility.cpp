@@ -10,11 +10,10 @@ namespace encounters {
 
 GlobalEligibility exchangeGlobalEligibility(
     const std::vector<EncounterEligibility>& slot_encounters,
-    const std::vector<CoordinatedEncounter>& daily_encounters,
     const WorldState& world, bool want_ids, EncounterExchange& exchange) {
   std::vector<EligibilityShare> local;
   for (const auto& ee : slot_encounters) {
-    const auto& enc = daily_encounters[ee.encounter_idx];
+    const auto& enc = *ee.encounter;
     bool has_remote = false;
     for (PersonId pid : enc.participants)
       if (world.person_index.find(pid) == world.person_index.end()) {
@@ -26,7 +25,8 @@ GlobalEligibility exchangeGlobalEligibility(
     const int32_t slot = enc.slot;
     const int32_t type = enc.encounter_type_id;
     if (!want_ids) {
-      local.push_back({host, slot, type, ee.local_eligible});
+      local.push_back(
+          {host, slot, type, static_cast<int32_t>(ee.eligible_indices.size())});
       continue;
     }
     for (const size_t index : ee.eligible_indices)
@@ -48,19 +48,19 @@ GlobalEligibility exchangeGlobalEligibility(
 }
 
 int eligibleCountOnEveryRank(const EncounterEligibility& ee,
-                             const CoordinatedEncounter& enc,
                              const GlobalEligibility& global) {
-  const auto found = global.counts.find(encounterKey(enc));
-  return found != global.counts.end() ? found->second : ee.local_eligible;
+  const auto found = global.counts.find(encounterKey(*ee.encounter));
+  return found != global.counts.end()
+             ? found->second
+             : static_cast<int>(ee.eligible_indices.size());
 }
 
 std::vector<PersonId> eligibleOnEveryRank(const EncounterEligibility& ee,
-                                          const CoordinatedEncounter& enc,
                                           const WorldState& world,
                                           const GlobalEligibleIds& remote) {
   // An encounter with a participant on another rank was exchanged, and the
   // ids that came back already include this rank's own
-  const auto found = remote.find(encounterKey(enc));
+  const auto found = remote.find(encounterKey(*ee.encounter));
   if (found != remote.end()) return found->second;
   std::vector<PersonId> ids;
   for (const size_t index : ee.eligible_indices)
@@ -71,13 +71,12 @@ std::vector<PersonId> eligibleOnEveryRank(const EncounterEligibility& ee,
 
 std::vector<InjectedEncounter> goingAhead(
     const std::vector<EncounterEligibility>& slot_encounters,
-    const std::vector<CoordinatedEncounter>& daily_encounters,
     const WorldState& world, const GlobalEligibleIds& remote) {
   std::vector<InjectedEncounter> out;
   for (const auto& ee : slot_encounters) {
-    const auto& enc = daily_encounters[ee.encounter_idx];
-    std::vector<PersonId> ids = eligibleOnEveryRank(ee, enc, world, remote);
-    if (static_cast<int>(ids.size()) < ee.min_required) continue;
+    const auto& enc = *ee.encounter;
+    std::vector<PersonId> ids = eligibleOnEveryRank(ee, world, remote);
+    if (static_cast<int>(ids.size()) < ee.type->min_attendees) continue;
     out.push_back({enc.host_id, enc.encounter_type_id,
                    static_cast<uint8_t>(enc.slot), std::move(ids)});
   }
@@ -90,8 +89,7 @@ std::vector<EncounterEligibility> computeLocalEligibility(
     const WorldState& world, const std::vector<PersonLocation>& locations,
     PolicyManager* policy_manager) {
   std::vector<EncounterEligibility> slot_encounters;
-  for (int ei = 0; ei < static_cast<int>(daily_encounters.size()); ++ei) {
-    const auto& enc = daily_encounters[ei];
+  for (const auto& enc : daily_encounters) {
     // Every rank builds the same plan, so every encounter has an owning type.
     const EncounterType* type = plan.find(enc.encounter_type_id);
     if (!type)
@@ -137,12 +135,7 @@ std::vector<EncounterEligibility> computeLocalEligibility(
       if (!policy_blocked) eligible_indices.push_back(array_idx);
     }
 
-    EncounterEligibility ee;
-    ee.encounter_idx = ei;
-    ee.eligible_indices = std::move(eligible_indices);
-    ee.local_eligible = static_cast<int>(ee.eligible_indices.size());
-    ee.min_required = type->min_attendees;
-    slot_encounters.push_back(std::move(ee));
+    slot_encounters.push_back({&enc, type, std::move(eligible_indices)});
   }
   return slot_encounters;
 }

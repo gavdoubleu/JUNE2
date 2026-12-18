@@ -443,6 +443,15 @@ inline std::vector<PersonLocation> initLocations(WorldState& world) {
   return locations;
 }
 
+// An encounter type needing min_attendees, for tests that build an
+// EncounterEligibility by hand. It must outlive every eligibility pointing at
+// it.
+inline EncounterType encounterTypeNeeding(int min_attendees) {
+  EncounterType type;
+  type.min_attendees = min_attendees;
+  return type;
+}
+
 // Simulator::injectCoordinatedEncountersIntoSlot without a Simulator: pass 1
 // is the production eligibility seam, pass 2 the local injection stamp (no
 // MPI exchange or virtual-venue registration). Returns who was injected.
@@ -461,8 +470,10 @@ inline std::set<PersonId> simulateEncounterInjection(
       locations, policy_manager);
 
   for (const auto& eligibility : slot_encounters) {
-    const auto& encounter = slot_agenda[eligibility.encounter_idx];
-    if (eligibility.local_eligible < eligibility.min_required) continue;
+    const auto& encounter = *eligibility.encounter;
+    if (static_cast<int>(eligibility.eligible_indices.size()) <
+        eligibility.type->min_attendees)
+      continue;
     for (size_t array_index : eligibility.eligible_indices) {
       locations[array_index].venue_id = encounter.venue_id;
       locations[array_index].encounter_type_id = encounter.encounter_type_id;

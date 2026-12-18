@@ -375,8 +375,8 @@ TEST_CASE("eligibility: a virtual meeting is judged by its instance, not its "
                       {encounter}, kDuringPolicy, plan, tw.world, locations,
                       &pm));
   REQUIRE(slot_encounters.size() == 1);
-  CHECK(slot_encounters[0].local_eligible == 2);
-  CHECK(slot_encounters[0].min_required == 2);
+  CHECK(slot_encounters[0].eligible_indices.size() == 2);
+  CHECK(slot_encounters[0].type->min_attendees == 2);
 }
 
 TEST_CASE("eligibility: virtual venue ids round-trip through their host") {
@@ -407,18 +407,15 @@ TEST_CASE("eligibility: the other negative venue ids are not virtual venues") {
 TEST_CASE("eligibility: on one rank nothing is shared, so local counts stand") {
   auto tw = buildEncounterWorld(virtualOptions());
   const CoordinatedEncounter pair = virtualPair(tw);
-  encounters::EncounterEligibility ee;
-  ee.encounter_idx = 0;
-  ee.eligible_indices = {0, 1};
-  ee.local_eligible = 2;
-  ee.min_required = 2;
+  const EncounterType type = encounterTypeNeeding(2);
+  encounters::EncounterEligibility ee{&pair, &type, {0, 1}};
 
   SerialEncounterExchange exchange;
   for (const bool want_ids : {false, true}) {
     const auto global = encounters::exchangeGlobalEligibility(
-        {ee}, {pair}, tw.world, want_ids, exchange);
+        {ee}, tw.world, want_ids, exchange);
     CHECK(global.counts.empty());
     CHECK(global.ids.empty());
-    CHECK(encounters::eligibleCountOnEveryRank(ee, pair, global) == 2);
+    CHECK(encounters::eligibleCountOnEveryRank(ee, global) == 2);
   }
 }

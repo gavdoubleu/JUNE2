@@ -71,8 +71,8 @@ void inject(EncounterTestWorld& tw, const CoordinatedEncounter& encounter,
   const auto& plan = tw.config.coordinated_encounters.plan();
   const auto slot_encounters = encounters::computeLocalEligibility(
       slot_agenda, 0.0, plan, tw.world, out.locations, nullptr);
-  encounters::injectGoingAhead(slot_encounters, slot_agenda, global, plan,
-                               tw.world, out.locations, out.exchange);
+  encounters::injectGoingAhead(slot_encounters, global, tw.world,
+                               out.locations, out.exchange);
 }
 
 }  // namespace

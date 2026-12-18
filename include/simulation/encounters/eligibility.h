@@ -21,13 +21,13 @@ namespace june {
 namespace encounters {
 
 // Pass-1 result for one encounter: which local participants pass the
-// eligibility checks (alive + not policy-blocked at this slot), how many of
-// them, and the threshold needed before this encounter gets injected.
+// eligibility checks (alive + not policy-blocked at this slot). Both pointers
+// borrow: encounter points into the agenda and type into the plan that
+// computeLocalEligibility was given, so neither may die before this does.
 struct EncounterEligibility {
-  int encounter_idx;  // index into the encounter list it was computed from
+  const CoordinatedEncounter* encounter = nullptr;
+  const EncounterType* type = nullptr;  // owns min_attendees and visit_hop
   std::vector<size_t> eligible_indices;  // local people passing policy
-  int local_eligible;
-  int min_required;
 };
 
 // Everyone eligible for an encounter on every rank, sorted, for each encounter
@@ -51,20 +51,17 @@ struct GlobalEligibility {
 // empty.
 GlobalEligibility exchangeGlobalEligibility(
     const std::vector<EncounterEligibility>& slot_encounters,
-    const std::vector<CoordinatedEncounter>& daily_encounters,
     const WorldState& world, bool want_ids, EncounterExchange& exchange);
 
 // The number eligible for the encounter on all ranks, which the threshold is
 // judged on. Falls back to the local count for an encounter that was not
 // exchanged, since then every participant is local.
 int eligibleCountOnEveryRank(const EncounterEligibility& ee,
-                             const CoordinatedEncounter& enc,
                              const GlobalEligibility& global);
 
 // The people eligible for the encounter on all ranks, and so the count the
 // threshold is judged on.
 std::vector<PersonId> eligibleOnEveryRank(const EncounterEligibility& ee,
-                                          const CoordinatedEncounter& enc,
                                           const WorldState& world,
                                           const GlobalEligibleIds& remote);
 
@@ -73,18 +70,18 @@ std::vector<PersonId> eligibleOnEveryRank(const EncounterEligibility& ee,
 // and appears nowhere.
 std::vector<InjectedEncounter> goingAhead(
     const std::vector<EncounterEligibility>& slot_encounters,
-    const std::vector<CoordinatedEncounter>& daily_encounters,
     const WorldState& world, const GlobalEligibleIds& remote);
 
 // Per-encounter, compute the local participants who survive the alive +
 // policy-block checks. daily_encounters is one slot's agenda.
 // Someone on a visit hop is away visiting, so is never eligible.
-// Each returned entry points back at its source encounter via .encounter_idx.
+// Each returned entry points at its source encounter in daily_encounters and
+// at its owning type in plan, so both must outlive the result.
 //
 // The policy question asked is "would a policy remove this person from this
 // trigger activity, at the encounter's venue type" — a Policy Suppression
 // query, carrying no consequence. Pass 1 is speculative: the encounter may
-// still be cancelled below min_required, so nothing here may commit a freeze,
+// still be cancelled below min_attendees, so nothing here may commit a freeze,
 // a hop swap or a compliance latch on the strength of it. No venue is handed
 // to the policy, only the type, because nothing is pinned.
 //

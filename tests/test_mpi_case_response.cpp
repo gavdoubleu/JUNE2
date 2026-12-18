@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "core/world_state.h"
+#include "encounters/encounter_fixtures.h"
 #include "epidemiology/disease.h"
 #include "epidemiology/drug_manager.h"
 #include "epidemiology/epidemiology.h"
@@ -545,41 +546,43 @@ CoordinatedEncounter encounterOf(PersonId host,
 }
 
 // The encounters this rank holds, those with a participant here, and for each
-// the participants here, all eligible
+// the participants here, all eligible. held points into agenda and types, so
+// a Slot is never copied.
 struct Slot {
+  Slot(const WorldState& world,
+       const std::vector<std::pair<CoordinatedEncounter, int>>& all) {
+    // Reserved up front so the pointers held takes stay valid
+    agenda.reserve(all.size());
+    types.reserve(all.size());
+    for (const auto& [enc, min_attendees] : all) {
+      std::vector<size_t> eligible_indices;
+      for (PersonId id : enc.participants) {
+        const auto it = world.person_index.find(id);
+        if (it != world.person_index.end())
+          eligible_indices.push_back(it->second);
+      }
+      if (eligible_indices.empty()) continue;
+      agenda.push_back(enc);
+      types.push_back(encounter_fixtures::encounterTypeNeeding(min_attendees));
+      held.push_back(
+          {&agenda.back(), &types.back(), std::move(eligible_indices)});
+    }
+  }
+  Slot(const Slot&) = delete;
+  Slot& operator=(const Slot&) = delete;
+
   std::vector<CoordinatedEncounter> agenda;
+  std::vector<EncounterType> types;
   std::vector<encounters::EncounterEligibility> held;
 };
-
-Slot holdHere(const WorldState& world,
-              const std::vector<std::pair<CoordinatedEncounter, int>>& all) {
-  Slot out;
-  for (const auto& [enc, min_required] : all) {
-    encounters::EncounterEligibility ee;
-    for (PersonId id : enc.participants) {
-      const auto it = world.person_index.find(id);
-      if (it != world.person_index.end())
-        ee.eligible_indices.push_back(it->second);
-    }
-    if (ee.eligible_indices.empty()) continue;
-    ee.encounter_idx = static_cast<int>(out.agenda.size());
-    ee.local_eligible = static_cast<int>(ee.eligible_indices.size());
-    ee.min_required = min_required;
-    out.agenda.push_back(enc);
-    out.held.push_back(std::move(ee));
-  }
-  return out;
-}
 
 // The eligible count the threshold is judged on, for the held encounter with
 // this host, or -1 when this rank does not hold it
 int countFor(const Slot& slot, const encounters::GlobalEligibility& global,
              PersonId host) {
-  for (const auto& ee : slot.held) {
-    const auto& enc = slot.agenda[ee.encounter_idx];
-    if (enc.host_id == host)
-      return encounters::eligibleCountOnEveryRank(ee, enc, global);
-  }
+  for (const auto& ee : slot.held)
+    if (ee.encounter->host_id == host)
+      return encounters::eligibleCountOnEveryRank(ee, global);
   return -1;
 }
 
@@ -589,13 +592,13 @@ TEST_CASE("Two cross rank encounters of one slot keep their own people") {
   // Host 0 needs all of 0 to 5. Host 6 needs four of 6, 7 and 8, so it falls
   // short. Merged, nine would be eligible for each and both would go ahead.
   WorldState world = spreadWorld();
-  const Slot slot = holdHere(world, {{encounterOf(0, {0, 1, 2, 3, 4, 5}), 6},
-                                     {encounterOf(6, {6, 7, 8}), 4}});
+  const Slot slot(world, {{encounterOf(0, {0, 1, 2, 3, 4, 5}), 6},
+                          {encounterOf(6, {6, 7, 8}), 4}});
   RankExchange ranks(world);
 
   for (const bool want_ids : {false, true}) {
     const auto global = encounters::exchangeGlobalEligibility(
-        slot.held, slot.agenda, world, want_ids, *ranks.exchange);
+        slot.held, world, want_ids, *ranks.exchange);
     const int a = countFor(slot, global, 0);
     const int b = countFor(slot, global, 6);
     if (a >= 0) CHECK(a == 6);
@@ -603,7 +606,7 @@ TEST_CASE("Two cross rank encounters of one slot keep their own people") {
     // Who goes ahead is only asked with the ids, as in the injection
     if (!want_ids) continue;
     const auto going =
-        encounters::goingAhead(slot.held, slot.agenda, world, global.ids);
+        encounters::goingAhead(slot.held, world, global.ids);
     if (a >= 0) {
       REQUIRE(going.size() == 1);
       CHECK(going[0].eligible == std::vector<PersonId>{0, 1, 2, 3, 4, 5});
@@ -618,18 +621,18 @@ TEST_CASE("An encounter on one rank ignores a cross rank one of its slot") {
   // not exchanged. It must still be judged on its own three, not on the six
   // the exchange reports for host 0's encounter of the same slot and type.
   WorldState world = spreadWorld();
-  const Slot slot = holdHere(world, {{encounterOf(0, {0, 1, 2, 3, 4, 5}), 6},
-                                     {encounterOf(30, {30, 36, 42}), 4}});
+  const Slot slot(world, {{encounterOf(0, {0, 1, 2, 3, 4, 5}), 6},
+                          {encounterOf(30, {30, 36, 42}), 4}});
   RankExchange ranks(world);
 
   for (const bool want_ids : {false, true}) {
     const auto global = encounters::exchangeGlobalEligibility(
-        slot.held, slot.agenda, world, want_ids, *ranks.exchange);
+        slot.held, world, want_ids, *ranks.exchange);
     const int b = countFor(slot, global, 30);
     if (b >= 0) CHECK(b == 3);
     if (!want_ids) continue;
     const auto going =
-        encounters::goingAhead(slot.held, slot.agenda, world, global.ids);
+        encounters::goingAhead(slot.held, world, global.ids);
     for (const auto& g : going)
       CHECK(g.eligible == std::vector<PersonId>{0, 1, 2, 3, 4, 5});
   }
@@ -650,33 +653,32 @@ TEST_CASE("A cross rank encounter meets its threshold on the global count") {
   world.buildIndices();
   CoordinatedEncounter enc{};
   enc.participants = {0, 1, 2, 3, 4, 5};
-  encounters::EncounterEligibility ee;
-  ee.encounter_idx = 0;
-  ee.min_required = 6;
+  const EncounterType type = encounter_fixtures::encounterTypeNeeding(6);
+  encounters::EncounterEligibility ee{&enc, &type, {}};
   for (PersonId id : enc.participants) {
     const auto it = world.person_index.find(id);
     if (it != world.person_index.end())
       ee.eligible_indices.push_back(it->second);
   }
-  ee.local_eligible = static_cast<int>(ee.eligible_indices.size());
   const bool spread = sizeOf() > 1;
-  if (spread) CHECK(ee.local_eligible < ee.min_required);
+  if (spread)
+    CHECK(static_cast<int>(ee.eligible_indices.size()) < type.min_attendees);
 
   RankExchange ranks(world);
-  const auto off = encounters::exchangeGlobalEligibility({ee}, {enc}, world,
-                                                         false, *ranks.exchange);
-  CHECK(encounters::eligibleCountOnEveryRank(ee, enc, off) == 6);
+  const auto off = encounters::exchangeGlobalEligibility({ee}, world, false,
+                                                         *ranks.exchange);
+  CHECK(encounters::eligibleCountOnEveryRank(ee, off) == 6);
   CHECK(off.ids.empty());
 
-  const auto on = encounters::exchangeGlobalEligibility({ee}, {enc}, world,
-                                                        true, *ranks.exchange);
-  CHECK(encounters::eligibleCountOnEveryRank(ee, enc, on) == 6);
+  const auto on = encounters::exchangeGlobalEligibility({ee}, world, true,
+                                                        *ranks.exchange);
+  CHECK(encounters::eligibleCountOnEveryRank(ee, on) == 6);
   if (spread) {
     REQUIRE(on.ids.count(encounterKey(enc)) == 1);
     CHECK(on.ids.at(encounterKey(enc)) ==
           std::vector<PersonId>{0, 1, 2, 3, 4, 5});
   }
-  const auto going = encounters::goingAhead({ee}, {enc}, world, on.ids);
+  const auto going = encounters::goingAhead({ee}, world, on.ids);
   REQUIRE(going.size() == 1);
   CHECK(going[0].eligible == std::vector<PersonId>{0, 1, 2, 3, 4, 5});
 }

@@ -9,6 +9,7 @@
 
 #include "core/world_state.h"
 #include "doctest.h"
+#include "encounters/encounter_fixtures.h"
 #include "epidemiology/contact_window.h"
 #include "simulation/encounters/eligibility.h"
 
@@ -157,39 +158,41 @@ TEST_CASE("Attendance - the order the inputs arrive in changes nothing") {
 namespace {
 
 // An encounter of the given people, of which `local` are on this rank and
-// eligible, held by a rank whose world is `w`
+// eligible, held by a rank whose world is `w`. ee points at enc and type, so
+// a Held is never copied.
 struct Held {
+  Held(const WorldState& w, Ids participants, Ids eligible_local,
+       int min_attendees)
+      : type(encounter_fixtures::encounterTypeNeeding(min_attendees)) {
+    enc.participants.assign(participants.begin(), participants.end());
+    std::sort(enc.participants.begin(), enc.participants.end());
+    ee.encounter = &enc;
+    ee.type = &type;
+    for (PersonId id : eligible_local)
+      ee.eligible_indices.push_back(w.person_index.at(id));
+  }
+  Held(const Held&) = delete;
+  Held& operator=(const Held&) = delete;
+
   CoordinatedEncounter enc{};
+  EncounterType type;
   encounters::EncounterEligibility ee;
 };
-
-Held held(const WorldState& w, Ids participants, Ids eligible_local,
-          int min_required) {
-  Held h;
-  h.enc.participants.assign(participants.begin(), participants.end());
-  std::sort(h.enc.participants.begin(), h.enc.participants.end());
-  h.ee.encounter_idx = 0;
-  for (PersonId id : eligible_local)
-    h.ee.eligible_indices.push_back(w.person_index.at(id));
-  h.ee.local_eligible = static_cast<int>(eligible_local.size());
-  h.ee.min_required = min_required;
-  return h;
-}
 
 }  // namespace
 
 TEST_CASE(
     "Encounters - one below its threshold is cancelled and recorded nowhere") {
   const WorldState w = worldOf(0, 9);
-  const Held h = held(w, {1, 2, 3}, {1, 2}, 3);
-  const auto out = encounters::goingAhead({h.ee}, {h.enc}, w, {});
+  const Held h(w, {1, 2, 3}, {1, 2}, 3);
+  const auto out = encounters::goingAhead({h.ee}, w, {});
   CHECK(out.empty());
 }
 
 TEST_CASE("Encounters - one that meets its threshold lists who was eligible") {
   const WorldState w = worldOf(0, 9);
-  const Held h = held(w, {1, 2, 3}, {1, 2, 3}, 3);
-  const auto out = encounters::goingAhead({h.ee}, {h.enc}, w, {});
+  const Held h(w, {1, 2, 3}, {1, 2, 3}, 3);
+  const auto out = encounters::goingAhead({h.ee}, w, {});
   REQUIRE(out.size() == 1);
   CHECK(out[0].eligible == Ids{1, 2, 3});
 }
@@ -198,15 +201,15 @@ TEST_CASE("Encounters - the threshold counts the people on every rank") {
   // This rank holds 1 and 2. Person 5 is on another rank, and the ids that rank
   // reported come with the exchange. Two local people alone would fall short.
   const WorldState w = worldOf(0, 3);
-  const Held h = held(w, {1, 2, 5}, {1, 2}, 3);
+  const Held h(w, {1, 2, 5}, {1, 2}, 3);
   encounters::GlobalEligibleIds remote;
   remote[encounterKey(h.enc)] = {1, 2, 5};
-  const auto out = encounters::goingAhead({h.ee}, {h.enc}, w, remote);
+  const auto out = encounters::goingAhead({h.ee}, w, remote);
   REQUIRE(out.size() == 1);
   CHECK(out[0].eligible == Ids{1, 2, 5});
   // And the same encounter when the other rank's person is not eligible
   remote[encounterKey(h.enc)] = {1, 2};
-  CHECK(encounters::goingAhead({h.ee}, {h.enc}, w, remote).empty());
+  CHECK(encounters::goingAhead({h.ee}, w, remote).empty());
 }
 
 TEST_CASE("Encounters - a person who stayed home is not an attendee") {
@@ -219,9 +222,12 @@ TEST_CASE("Encounters - a person who stayed home is not an attendee") {
   std::vector<PersonLocation> locations(w.people.size());
   EncounterType type;
   type.type_id = enc.encounter_type_id;
-  const auto slot = encounters::computeLocalEligibility(
-      {enc}, 0.0, EncounterPlan({type}, {}), w, locations, nullptr);
-  const auto out = encounters::goingAhead(slot, {enc}, w, {});
+  // The eligibility points into the agenda and plan, so both are named
+  const std::vector<CoordinatedEncounter> agenda = {enc};
+  const EncounterPlan plan({type}, {});
+  const auto slot = encounters::computeLocalEligibility(agenda, 0.0, plan, w,
+                                                        locations, nullptr);
+  const auto out = encounters::goingAhead(slot, w, {});
   REQUIRE(out.size() == 1);
   CHECK(out[0].eligible == Ids{1, 3});
   const auto records = attendance(0, out, {});
