@@ -64,15 +64,15 @@ struct Injected {
 
 // Pass 1 then pass 2 on one rank: nothing exchanged, no policy.
 void inject(EncounterTestWorld& tw, const CoordinatedEncounter& encounter,
-            Injected& out) {
+            Injected& out,
+            const encounters::GlobalEligibility& global = {}) {
   out.locations = initLocations(tw.world);
   const std::vector<CoordinatedEncounter> slot_agenda = {encounter};
   const auto& plan = tw.config.coordinated_encounters.plan();
   const auto slot_encounters = encounters::computeLocalEligibility(
       slot_agenda, 0.0, plan, tw.world, out.locations, nullptr);
-  encounters::injectGoingAhead(slot_encounters, slot_agenda,
-                               encounters::GlobalEligibility{}, plan, tw.world,
-                               out.locations, out.exchange);
+  encounters::injectGoingAhead(slot_encounters, slot_agenda, global, plan,
+                               tw.world, out.locations, out.exchange);
 }
 
 }  // namespace
@@ -107,4 +107,31 @@ TEST_CASE("injection: a local virtual encounter that meets its threshold "
   REQUIRE(out.exchange.hosted.size() == 1);
   CHECK(out.exchange.hosted.front().first == pair.venue_id);
   CHECK(out.exchange.hosted.front().second == pair.host_id);
+}
+
+TEST_CASE("injection: a virtual encounter that goes ahead is hosted even "
+          "when its host's rank has no eligible participant") {
+  // One local person, the host, who is dead. The two other participants live
+  // on another rank (absent from person_index) and are eligible there.
+  EncounterWorldOptions options = virtualOptions();
+  options.people = 1;
+  auto tw = buildEncounterWorld(options);
+  tw.world.people[0].is_dead = true;
+  const PersonId host = tw.world.people[0].id;
+  const CoordinatedEncounter meeting =
+      virtualMeeting(tw, {host, host + 1000, host + 1001});
+
+  encounters::GlobalEligibility global;
+  global.counts[encounterKey(meeting)] = 2;
+
+  Injected out;
+  inject(tw, meeting, out, global);
+
+  for (const PersonLocation& location : out.locations) {
+    CHECK(location.venue_id == 0);
+    CHECK(location.encounter_type_id == 255);
+  }
+  REQUIRE(out.exchange.hosted.size() == 1);
+  CHECK(out.exchange.hosted.front().first == meeting.venue_id);
+  CHECK(out.exchange.hosted.front().second == host);
 }

@@ -18,9 +18,11 @@ void injectGoingAhead(const std::vector<EncounterEligibility>& slot_encounters,
 
     // Use global eligible count if available (MPI mode with remote
     // participants); otherwise use local count (serial or all-local).
+    // No local-eligible guard: the host's rank must host a virtual venue
+    // that goes ahead even when none of its own people can attend.
     const int total_eligible = eligibleCountOnEveryRank(ee, enc, global);
 
-    if (total_eligible < ee.min_required || ee.local_eligible <= 0) continue;
+    if (total_eligible < ee.min_required) continue;
 
     for (size_t array_idx : ee.eligible_indices) {
       locations[array_idx].venue_id = enc.venue_id;

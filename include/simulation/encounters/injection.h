@@ -16,7 +16,7 @@ namespace june {
 namespace encounters {
 
 // For each encounter of the slot whose eligible count on every rank meets its
-// min_required, and that has a local eligible person:
+// min_required (whether or not any local person is eligible):
 // - stamps venue_id, encounter_type_id and the host's subset (if any) onto
 //   each local eligible person;
 // - starts the type's visit hop, if it has one;
