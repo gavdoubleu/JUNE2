@@ -183,10 +183,8 @@ void checkHopSchedule(const CoordinatedEncounterDef& enc,
     throw std::runtime_error(where + " is not a temporary schedule");
 }
 
-// A host's slots for the day are tracked in one SlotMask. Checked at startup,
-// so every rank refuses the config together; a throw in the middle of a day
-// would leave the other ranks waiting in the proposal exchange. Only an
-// encounter that runs needs it.
+// A day's slots must fit one 64-bit SlotMask. Only an encounter that runs needs
+// it.
 void checkSlotsPerDay(const CoordinatedEncounterConfig& config,
                       const ScheduleConfig& schedule) {
   if (std::none_of(config.encounters.begin(), config.encounters.end(),

@@ -120,13 +120,9 @@ TEST_CASE("replies: a proposal is judged by the def that made it") {
   always_accepted.name = "always_accepted";
   always_accepted.acceptance_probability = 1.0;
   defs.push_back(always_accepted);
-  CoordinatedEncounterDef disabled = always_accepted;
-  disabled.name = "disabled";
-  disabled.enabled = false;
-  defs.push_back(disabled);
   scheduleAll(tw, "open", kOneOpenSlot);
   const auto& types = tw.config.coordinated_encounters.plan().types();
-  REQUIRE(types.size() == 2);  // the disabled def has no type
+  REQUIRE(types.size() == 2);
   REQUIRE(types[0].type_id != types[1].type_id);
 
   auto invite = proposal(0, 1);
@@ -137,15 +133,6 @@ TEST_CASE("replies: a proposal is judged by the def that made it") {
   SUBCASE("the first def's proposal is declined") {
     invite.encounter_type_id = types[0].type_id;
     CHECK(replyTo(tw, invite) == ReplyStatus::REJECTED_DECLINED);
-  }
-  SUBCASE("a disabled def's proposal throws") {
-    invite.encounter_type_id =
-        static_cast<uint8_t>(tw.world.getEncounterTypeIndex("disabled"));
-    CHECK_THROWS_AS(repliesTo(tw, {invite}), std::logic_error);
-  }
-  SUBCASE("an unknown type's proposal throws") {
-    invite.encounter_type_id = 99;
-    CHECK_THROWS_AS(repliesTo(tw, {invite}), std::logic_error);
   }
 }
 

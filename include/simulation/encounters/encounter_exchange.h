@@ -20,6 +20,13 @@ struct EligibilityShare {
 // Everything encounter code does about other ranks. Each call except
 // hostVirtualVenue is collective under MPI: every rank makes it, in the same
 // order, even with nothing to send.
+//
+// Ranks trust each other's messages. Every rank resolves the same plan from the
+// same config and checks its own work, so receiving code does not recheck what
+// another rank sent, and no code rechecks what resolve has proved. Anything
+// knowable from config and world is refused at startup. A defect found mid-day
+// throws on whichever rank finds it: main catches it and calls MPI_Abort, which
+// ends every rank.
 class EncounterExchange {
  public:
   virtual ~EncounterExchange() = default;

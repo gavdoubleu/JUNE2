@@ -128,22 +128,6 @@ TEST_CASE("proposals: none without a venue of an allowed type") {
   CHECK(proposalsOf(tw).empty());
 }
 
-TEST_CASE("proposals: a physical venue of unresolvable type throws") {
-  // The only reachable way: "pub" at registry index 255, which aliases
-  // kUnknownVenueTypeId.
-  auto tw = buildEncounterWorld(fourFriends());
-  scheduleAll(tw, "open", kOneOpenSlot);
-  auto& venue_type_names = tw.world.venue_type_names;
-  venue_type_names[kEncounterVenueTypeId] = "unused_venue_type";
-  venue_type_names.resize(kUnknownVenueTypeId, "padding_venue_type");
-  venue_type_names.push_back("pub");
-  REQUIRE(venue_type_names.size() == 256);
-  tw.world.venues[0].type_id = kUnknownVenueTypeId;
-  tw.world.buildIndices();
-
-  CHECK_THROWS_AS(proposalsOf(tw), std::runtime_error);
-}
-
 TEST_CASE("proposals: physical carry the venue's type, virtual their matrix") {
   auto tw = buildEncounterWorld(fourFriends());
   auto& romantic = addDef(tw, "romantic_encounters");

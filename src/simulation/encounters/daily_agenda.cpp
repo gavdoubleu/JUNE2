@@ -2,8 +2,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <stdexcept>
-#include <string>
 #include <unordered_set>
 #include <utility>
 
@@ -46,10 +44,6 @@ DailyAgenda DailyAgenda::build(std::vector<CoordinatedEncounter> encounters,
   for (size_t i = 0; i < encounters.size(); ++i) {
     if (!keep[i]) continue;
     const int s = encounters[i].slot;
-    if (s < 0)
-      throw std::runtime_error("coordinated encounter of host " +
-                               std::to_string(encounters[i].host_id) +
-                               " has negative slot " + std::to_string(s));
     if (static_cast<size_t>(s) >= agenda.by_slot_.size())
       agenda.by_slot_.resize(static_cast<size_t>(s) + 1);
     agenda.by_slot_[static_cast<size_t>(s)].push_back(std::move(encounters[i]));

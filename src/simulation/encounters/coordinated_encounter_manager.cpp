@@ -5,7 +5,6 @@
 #include <iostream>
 #include <numeric>
 #include <random>
-#include <stdexcept>
 #include <unordered_set>
 
 #include "loaders/config_loader.h"
@@ -218,18 +217,9 @@ int CoordinatedEncounterManager::visitSlotsLeft(const Person& person) const {
 bool CoordinatedEncounterManager::rollParticipationRate(
     const Person& person, const EncounterType& type, int current_day,
     int day_type_idx) const {
-  // Valid slots were found, so the schedule and its day type exist, and
-  // resolve checked a Participation type has exactly one trigger. A rate table
-  // missing either is a broken setup, not a zero rate.
   const auto& rates =
       person.cached_schedule_type_->participation_by_day_type_id;
   const int act_idx = type.trigger_activity_indices.front();
-  if (day_type_idx < 0 || day_type_idx >= static_cast<int>(rates.size()) ||
-      act_idx < 0 || act_idx >= static_cast<int>(rates[day_type_idx].size()))
-    throw std::logic_error("coordinated encounters: schedule '" +
-                           person.cached_schedule_type_->name +
-                           "' has no participation rate for '" + type.name +
-                           "' on day type " + std::to_string(day_type_idx));
   const double rate = rates[day_type_idx][act_idx];
   // Own name-keyed stream: independent of def order and of the
   // per-encounter stream the slot loop draws from.
@@ -337,18 +327,6 @@ void CoordinatedEncounterManager::emitProposals(
     const Person& person, const EncounterType& type, int slot_idx,
     const VenueChoice& venue, SplitMix64& gen,
     std::vector<EncounterProposal>& out_proposals) {
-  // The proposal is the single manufacture point for the venue type every
-  // downstream participant reads: the reply copies it, and so does the
-  // finalised encounter. An unresolvable type here would travel on to the
-  // people placed by that encounter, so refuse it where the defect is. A venue
-  // type sitting at registry index 255 aliases kUnknownVenueTypeId, so this is
-  // reachable, not defensive. Checked once per encounter — the venue does not
-  // vary across the invitees.
-  if (!occupiesNoVenue(venue.id) && venue.type_id == kUnknownVenueTypeId)
-    throw std::runtime_error("coordinated encounters: physical venue " +
-                             std::to_string(venue.id) + " for encounter '" +
-                             type.name + "' has an unresolvable venue type");
-
   std::vector<PersonId>& eligible_partners = partners_;
   int num_partners = static_cast<int>(eligible_partners.size());
 
@@ -391,11 +369,8 @@ void CoordinatedEncounterManager::emitProposals(
 bool CoordinatedEncounterManager::isScheduleCompatible(
     const Person& invitee, int slot, const EncounterType& type,
     int day_type_idx) const {
-  // A person whose schedule name the config lacks has none (ActivityManager
-  // only logs it). Such a person never hosts, so never attends either;
-  // throwing here would abort one rank mid-exchange and hang the rest.
   const auto* sched = invitee.cached_schedule_type_;
-  if (sched == nullptr || day_type_idx < 0 ||
+  if (day_type_idx < 0 ||
       day_type_idx >= static_cast<int>(sched->slots_by_day_type_idx.size()) ||
       sched->slots_by_day_type_idx[day_type_idx] == nullptr) {
     return false;
@@ -464,7 +439,7 @@ void CoordinatedEncounterManager::proposeForOnePersonOneEncounter(
   // Valid slots: today's slots the host has not committed yet, in slot
   // order, whose activities include a trigger.
   const auto* sched = person.cached_schedule_type_;
-  if (sched == nullptr || day_type_idx < 0 ||
+  if (day_type_idx < 0 ||
       day_type_idx >= static_cast<int>(sched->slots_by_day_type_idx.size()) ||
       sched->slots_by_day_type_idx[day_type_idx] == nullptr)
     return;
@@ -509,10 +484,8 @@ void CoordinatedEncounterManager::processProposals(
   std::vector<EncounterProposal> sorted_proposals =
       buildSortedProposals(in_proposals, config_.simulation.random_seed);
   const ProposalSet proposal_set(
-      sorted_proposals, host_proposals, [this](uint8_t type_id) {
-        const EncounterType* type = plan_.find(type_id);
-        return type != nullptr && type->is_virtual;
-      });
+      sorted_proposals, host_proposals,
+      [this](uint8_t type_id) { return plan_.find(type_id)->is_virtual; });
 
   out_replies.reserve(out_replies.size() + sorted_proposals.size());
   for (const auto& prop : sorted_proposals) {
@@ -547,14 +520,7 @@ EncounterReply CoordinatedEncounterManager::replyForOneProposal(
   // The type that made the proposal, by its id. Several types may share a
   // venue type, so the venue type cannot identify one. Needed for the
   // mutual-proposal bypass decision below.
-  const EncounterType* matched = plan_.find(prop.encounter_type_id);
-  // Every rank builds the same plan, so a proposal always has an owning type.
-  if (!matched)
-    throw std::logic_error(
-        "coordinated encounters: proposal from host " +
-        std::to_string(prop.host_id) + " has encounter_type_id " +
-        std::to_string(static_cast<int>(prop.encounter_type_id)) +
-        ", which no switched-on encounter owns");
+  const EncounterType& matched = *plan_.find(prop.encounter_type_id);
 
   // A visit takes the invitee away for its whole length, so it cannot overlap
   // anything else they have agreed to host or attend. An invitee on some other
@@ -564,16 +530,16 @@ EncounterReply CoordinatedEncounterManager::replyForOneProposal(
   // avoid the deadlock where both partners commit the slot as hosts and then
   // reject each other as invitees.
   const int slots_taken =
-      matched->visit_hop ? matched->visit_hop->trip_length : 1;
+      matched.visit_hop ? matched.visit_hop->trip_length : 1;
   const SlotMask taken = slotRange(prop.slot, slots_taken);
   const bool committed = (committed_slots_[invitee_idx] & taken) != 0;
   if (prop.slot < visitSlotsLeft(invitee) ||
-      (committed && !(matched->is_virtual && proposal_set.hasMutual(prop)))) {
+      (committed && !(matched.is_virtual && proposal_set.hasMutual(prop)))) {
     reply.status = ReplyStatus::REJECTED_ALREADY_COMMITTED;
     return reply;
   }
 
-  if (!isScheduleCompatible(invitee, prop.slot, *matched, day_type_idx)) {
+  if (!isScheduleCompatible(invitee, prop.slot, matched, day_type_idx)) {
     reply.status = ReplyStatus::REJECTED_SCHEDULE_CONFLICT;
     return reply;
   }
@@ -582,14 +548,9 @@ EncounterReply CoordinatedEncounterManager::replyForOneProposal(
   // encounter gets an independent draw.
   SplitMix64 gen(mix_seed(config_.simulation.random_seed, encounterKey(prop),
                           prop.invitee_id, 0xACCE97ULL));
-  if (uniform01(gen) > matched->acceptance_probability) {
+  if (uniform01(gen) > matched.acceptance_probability) {
     reply.status = ReplyStatus::REJECTED_DECLINED;
   } else {
-    if (prop.slot < 0 || prop.slot >= kMaxSlotsPerDay)
-      throw std::runtime_error(
-          "coordinated encounters: invitee " + std::to_string(invitee.id) +
-          " accepted slot " + std::to_string(prop.slot) +
-          ", outside the supported 0.." + std::to_string(kMaxSlotsPerDay - 1));
     reply.status = ReplyStatus::ACCEPTED;
     committed_slots_[invitee_idx] |= taken;
   }

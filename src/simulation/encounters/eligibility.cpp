@@ -1,8 +1,6 @@
 #include "simulation/encounters/eligibility.h"
 
 #include <algorithm>
-#include <stdexcept>
-#include <string>
 #include <utility>
 
 namespace june {
@@ -85,14 +83,7 @@ std::vector<EncounterEligibility> computeLocalEligibility(
     PolicyManager* policy_manager) {
   std::vector<EncounterEligibility> slot_encounters;
   for (const auto& enc : daily_encounters) {
-    // Every rank builds the same plan, so every encounter has an owning type.
     const EncounterType* type = plan.find(enc.encounter_type_id);
-    if (!type)
-      throw std::logic_error(
-          "coordinated encounters: encounter of host " +
-          std::to_string(enc.host_id) + " has encounter_type_id " +
-          std::to_string(static_cast<int>(enc.encounter_type_id)) +
-          ", which no switched-on encounter owns");
 
     // A virtual encounter occupies no Venue, so it never passes a venue gate.
     // Reading enc.venue_type_id for one would take a contact-matrix id for a
