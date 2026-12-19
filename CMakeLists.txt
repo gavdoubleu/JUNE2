@@ -488,6 +488,11 @@ if(BUILD_TESTING)
     add_june_test(test_mpi_transmission_modes "tests/test_mpi_transmission_modes.cpp" "${MPIEXEC_EXECUTABLE}")
     add_june_test(test_mpi_visitor_exchange_paths "tests/test_mpi_visitor_exchange_paths.cpp" "${MPIEXEC_EXECUTABLE}" 4)
     add_june_test(test_mpi_case_response "tests/test_mpi_case_response.cpp" "${MPIEXEC_EXECUTABLE}" 3)
+    add_june_test(test_mpi_encounter_wire "tests/test_mpi_encounter_wire.cpp" "${MPIEXEC_EXECUTABLE}" 4)
+    add_test(NAME test_mpi_encounter_wire_np2
+             COMMAND ${MPIEXEC_EXECUTABLE} -np 2 --oversubscribe
+                     ${CMAKE_CURRENT_BINARY_DIR}/test_mpi_encounter_wire
+             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     foreach(_np 1 2)
       add_test(NAME test_mpi_case_response_np${_np}
                COMMAND ${MPIEXEC_EXECUTABLE} -np ${_np} --oversubscribe

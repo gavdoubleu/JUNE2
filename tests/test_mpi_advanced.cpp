@@ -329,10 +329,8 @@ TEST_CASE_FIXTURE(
   if (rank == 0) {
     EncounterProposal prop;
     prop.host_id = 0;
-    prop.host_rank = 0;
     prop.invitee_id = 10;  // on rank 1
     prop.venue_id = -1000;
-    prop.venue_owner_rank = 0;
     prop.venue_type_id = 0;
     prop.slot = 2;
     prop.encounter_type_id = 0;
@@ -340,10 +338,8 @@ TEST_CASE_FIXTURE(
   } else {
     EncounterProposal prop;
     prop.host_id = 11;
-    prop.host_rank = 1;
     prop.invitee_id = 5;  // on rank 0
     prop.venue_id = -2000;
-    prop.venue_owner_rank = 1;
     prop.venue_type_id = 0;
     prop.slot = 3;
     prop.encounter_type_id = 0;
@@ -359,13 +355,11 @@ TEST_CASE_FIXTURE(
     if (rank == 0 && p.invitee_id == 5) {
       found_cross_rank = true;
       CHECK(p.host_id == 11);
-      CHECK(p.host_rank == 1);
       CHECK(p.slot == 3);
     }
     if (rank == 1 && p.invitee_id == 10) {
       found_cross_rank = true;
       CHECK(p.host_id == 0);
-      CHECK(p.host_rank == 0);
       CHECK(p.slot == 2);
     }
   }

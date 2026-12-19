@@ -27,13 +27,11 @@ enum class ReplyStatus : uint8_t {
 
 struct EncounterProposal {
   PersonId host_id;
-  int host_rank;
   PersonId invitee_id;
 
-  // Geometry & Routing Data
+  // Geometry
   VenueId venue_id;
-  int venue_owner_rank;  // Rank that owns venue_id and routes the proposal.
-  int venue_type_id;     // Tells InteractionManager which matrix to use
+  int venue_type_id;  // Tells InteractionManager which matrix to use
 
   // Temporal Data
   int slot;

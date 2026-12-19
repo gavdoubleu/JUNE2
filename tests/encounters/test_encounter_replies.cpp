@@ -64,8 +64,6 @@ TEST_CASE("replies: each check on the invitee gives its own status") {
     tw.world.people[1].is_dead = true;
     CHECK(replyTo(tw, proposal(0, 1)) == ReplyStatus::REJECTED_DEAD);
     auto remote = proposal(5000, 1);
-    remote.host_rank = 2;
-    remote.venue_owner_rank = 2;
     CHECK(replyTo(tw, remote) == ReplyStatus::REJECTED_DEAD);
   }
   SUBCASE("not on this rank, with the ids echoed for routing") {
@@ -83,8 +81,6 @@ TEST_CASE("replies: each check on the invitee gives its own status") {
   }
   SUBCASE("a host on another rank gets a reply with the same key") {
     auto remote = proposal(0, 1);
-    remote.host_rank = 3;
-    remote.venue_owner_rank = 3;
     auto replies = repliesTo(tw, {remote});
     REQUIRE(replies.size() == 1);
     CHECK(replies[0].status == ReplyStatus::ACCEPTED);

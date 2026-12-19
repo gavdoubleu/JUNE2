@@ -349,10 +349,8 @@ void CoordinatedEncounterManager::emitProposals(
 
     EncounterProposal prop;
     prop.host_id = person.id;
-    prop.host_rank = mpi_rank_;
     prop.invitee_id = partner_id;
     prop.venue_id = venue.id;
-    prop.venue_owner_rank = mpi_rank_;
     prop.venue_type_id = venue.type_id;
     prop.slot = slot_idx;
     prop.encounter_type_id = type.type_id;

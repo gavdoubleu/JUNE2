@@ -352,10 +352,8 @@ inline EncounterProposal proposal(PersonId host, PersonId invitee,
                                   int slot = 0, uint8_t encounter_type_id = 0) {
   EncounterProposal message;
   message.host_id = host;
-  message.host_rank = 0;
   message.invitee_id = invitee;
   message.venue_id = venue;
-  message.venue_owner_rank = 0;
   message.venue_type_id = venue_type_id;
   message.slot = slot;
   message.encounter_type_id = encounter_type_id;
