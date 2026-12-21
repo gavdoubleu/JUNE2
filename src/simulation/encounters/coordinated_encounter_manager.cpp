@@ -14,19 +14,19 @@ namespace june {
 
 namespace {
 
-// Draws an integer count from a Distribution. For BINOMIAL the
-// number-of-trials is taken from `n_for_binomial` (the per-call upper bound).
-// Returns `default_val` when the distribution type is unset/unrecognised.
-template <typename Dist>
-int sampleCountFromDistribution(const Dist& dist, int n_for_binomial,
-                                int default_val, SplitMix64& gen) {
-  if (dist.type == DistributionType::POISSON) return poisson(gen, dist.mean);
-  if (dist.type == DistributionType::BINOMIAL)
-    return binomial(gen, n_for_binomial, dist.p);
-  if (dist.type == DistributionType::FIXED) {
-    return dist.count;
+// Draws a count from dist. For BINOMIAL the number of trials is
+// n_for_binomial (the caller's upper bound).
+int sampleCount(const InviteDistribution& dist, int n_for_binomial,
+                SplitMix64& gen) {
+  switch (dist.type) {
+    case DistributionType::POISSON:
+      return poisson(gen, dist.mean);
+    case DistributionType::BINOMIAL:
+      return binomial(gen, n_for_binomial, dist.p);
+    case DistributionType::FIXED:
+      return dist.count;
   }
-  return default_val;
+  __builtin_unreachable();  // every DistributionType is handled above
 }
 
 // Sorts proposals by (invitee, slot, clash order) so that an invitee weighs
@@ -266,8 +266,7 @@ void CoordinatedEncounterManager::logEncounterConfig(
 int CoordinatedEncounterManager::sampleTypeBudget(const EncounterType& type,
                                                   int num_valid_slots,
                                                   SplitMix64& gen) const {
-  int budget = sampleCountFromDistribution(type.daily_max_distribution,
-                                           num_valid_slots, 1, gen);
+  int budget = sampleCount(type.daily_max_distribution, num_valid_slots, gen);
   return std::max(0, std::min(budget, num_valid_slots));
 }
 
@@ -324,8 +323,7 @@ void CoordinatedEncounterManager::emitProposals(
   int num_partners = static_cast<int>(eligible_partners.size());
 
   // Sample invite count from distribution, clamped to [1, num_partners]
-  int to_invite = sampleCountFromDistribution(type.invite_distribution,
-                                              num_partners, 1, gen);
+  int to_invite = sampleCount(type.invite_distribution, num_partners, gen);
   to_invite = std::max(1, std::min(to_invite, num_partners));
 
   // Canonicalize partner order before shuffling. Network partner lists can
