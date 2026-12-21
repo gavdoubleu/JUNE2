@@ -141,6 +141,49 @@ struct CoordinatedEncounterManager::ProposalSet {
   std::unordered_set<Key, KeyHash> keys;
 };
 
+// Everything generateProposals knows about the host it is on: written by
+// one helper, read by the next, and reset in one place, begin. Built once
+// per day and reused across hosts, so the buffers keep their capacity and
+// no attempt allocates.
+struct CoordinatedEncounterManager::HostDay {
+  explicit HostDay(size_t num_groups)
+      : group_today(num_groups, GroupToday::Unrolled) {}
+
+  // Moves on to host: forgets all about the previous one.
+  void begin(const Person& host) {
+    host_ = &host;
+    std::fill(group_today.begin(), group_today.end(), GroupToday::Unrolled);
+    slots = 0;
+    venues_ready_ = false;
+  }
+
+  // The host's linked venues as (venue, venue type), in (activity, venue)
+  // order. Walked on the first ask, so a host that never gets as far as
+  // choosing a venue never walks them; later slots and types reuse the walk.
+  // getVenueTypeId (global map), not getVenue (local only), so a venue on
+  // another rank is typed too.
+  const std::vector<std::pair<VenueId, int>>& venues(const WorldState& world) {
+    if (!venues_ready_) {
+      venues_.clear();
+      for (const auto& meta : world.getActivityMetas(*host_)) {
+        for (const auto& v : world.getActivityVenues(meta))
+          venues_.push_back({v.first, world.getVenueTypeId(v.first)});
+      }
+      venues_ready_ = true;
+    }
+    return venues_;
+  }
+
+  std::vector<GroupToday> group_today;  // indexed like groups_
+  SlotMask slots = 0;                   // slots the host has proposed in
+  std::vector<PersonId> partners;       // the current attempt's partners
+
+ private:
+  const Person* host_ = nullptr;
+  std::vector<std::pair<VenueId, int>> venues_;
+  bool venues_ready_ = false;
+};
+
 CoordinatedEncounterManager::CoordinatedEncounterManager(
     const WorldState& world, const Config& config, int mpi_rank)
     : world_(world),
@@ -164,7 +207,6 @@ CoordinatedEncounterManager::CoordinatedEncounterManager(
       rows.row_by_person.push_back(
           firstMatchingRow(person, world_, planned, kNoRow));
   }
-  group_today_.assign(groups_.size(), GroupToday::Unrolled);
   if (mpi_rank_ == 0) logEncounterConfig();
   resetDaily();
 }
@@ -175,7 +217,7 @@ CoordinatedEncounterManager::CoordinatedEncounterManager(
 
 bool CoordinatedEncounterManager::tryEmitForOneSlot(
     const Person& person, const EncounterType& type, int slot_idx,
-    SplitMix64& gen, SlotMask& host_slots,
+    SplitMix64& gen, HostDay& host_day,
     std::vector<EncounterProposal>& out_proposals) {
   // Rate gate: only a proposal_probability encounter rolls per slot. A
   // rate-bearing group's hit and the participation roll were resolved once
@@ -184,27 +226,29 @@ bool CoordinatedEncounterManager::tryEmitForOneSlot(
       uniform01(gen) > type.proposal_probability)
     return false;
 
-  const std::optional<VenueChoice> venue = selectVenue(person, type, gen);
+  const std::optional<VenueChoice> venue = selectVenue(person, type, host_day, gen);
   if (!venue) return false;
 
   // emitProposals sorts and shuffles its own copy of the partner list.
   const auto partners = world_.getNetworkPartners(person, type.network_idx);
   if (partners.empty()) return false;
-  partners_.assign(partners.begin(), partners.end());
+  host_day.partners.assign(partners.begin(), partners.end());
 
-  emitProposals(person, type, slot_idx, *venue, gen, out_proposals);
+  emitProposals(person, type, slot_idx, *venue, host_day.partners, gen,
+                out_proposals);
 
-  host_slots |= SlotMask(1) << slot_idx;
+  host_day.slots |= SlotMask(1) << slot_idx;
   if (type.group >= 0) {
-    group_today_[type.group] = GroupToday::Spent;
+    host_day.group_today[type.group] = GroupToday::Spent;
     stats_.countGroupEmit(type.group);
   }
   return true;
 }
 
 bool CoordinatedEncounterManager::isFrequencyGroupBudgetAvailable(
-    const Person& person, size_t person_idx, int group, int current_day) {
-  GroupToday& today = group_today_[group];
+    const Person& person, size_t person_idx, int group, int current_day,
+    HostDay& host_day) {
+  GroupToday& today = host_day.group_today[group];
   if (today == GroupToday::Unrolled) {
     GroupRows& g = groups_[group];
     const PlannedGroup& planned = plan_.groups()[group];
@@ -296,7 +340,8 @@ int CoordinatedEncounterManager::sampleTypeBudget(const EncounterType& type,
 std::optional<CoordinatedEncounterManager::VenueChoice>
 CoordinatedEncounterManager::selectVenue(const Person& person,
                                          const EncounterType& type,
-                                         SplitMix64& gen) {
+                                         HostDay& host_day,
+                                         SplitMix64& gen) const {
   if (type.is_virtual) {
     // The reserved virtual range encodes the host, so collisions are
     // impossible by construction: a person hosts at most one encounter per
@@ -305,31 +350,21 @@ CoordinatedEncounterManager::selectVenue(const Person& person,
   }
 
   // Physical: host must have a linked venue of one of the allowed types.
-  // Use getVenueTypeId() (global map) instead of getVenue() (local only)
-  // to resolve venue types for cross-rank venues in MPI mode.
   // No fallback: if a person has no venue of the required type, they
-  // can't host this encounter. The host's linked venues are typed once per
-  // host per day and reused by every slot and encounter type.
-  if (!host_venues_ready_) {
-    host_venues_.clear();
-    for (const auto& meta : world_.getActivityMetas(person)) {
-      for (const auto& v : world_.getActivityVenues(meta))
-        host_venues_.push_back({v.first, world_.getVenueTypeId(v.first)});
-    }
-    host_venues_ready_ = true;
-  }
+  // can't host this encounter.
+  const auto& host_venues = host_day.venues(world_);
 
   // Candidates in (allowed type, activity, venue) order, as the draw expects.
   size_t candidates = 0;
   for (int vt : type.venue_type_ids) {
-    for (const auto& [id, venue_type] : host_venues_)
+    for (const auto& [id, venue_type] : host_venues)
       candidates += (venue_type == vt);
   }
   if (candidates == 0) return std::nullopt;
 
   auto pick = bounded(gen, candidates);
   for (int vt : type.venue_type_ids) {
-    for (const auto& [id, venue_type] : host_venues_) {
+    for (const auto& [id, venue_type] : host_venues) {
       if (venue_type != vt) continue;
       if (pick == 0) return VenueChoice{id, vt};
       --pick;
@@ -340,9 +375,8 @@ CoordinatedEncounterManager::selectVenue(const Person& person,
 
 void CoordinatedEncounterManager::emitProposals(
     const Person& person, const EncounterType& type, int slot_idx,
-    const VenueChoice& venue, SplitMix64& gen,
-    std::vector<EncounterProposal>& out_proposals) {
-  std::vector<PersonId>& eligible_partners = partners_;
+    const VenueChoice& venue, std::vector<PersonId>& eligible_partners,
+    SplitMix64& gen, std::vector<EncounterProposal>& out_proposals) const {
   int num_partners = static_cast<int>(eligible_partners.size());
 
   // Sample invite count from distribution, clamped to [1, num_partners]
@@ -386,23 +420,22 @@ void CoordinatedEncounterManager::generateProposals(
   // world: every stream is keyed on the host, and the only state written is
   // the host's. So the decisions and draws are those of a type-by-type pass;
   // only the order of out_proposals differs, and processProposals sorts it.
+  HostDay host_day(groups_.size());
   for (size_t person_idx = 0; person_idx < world_.people.size(); ++person_idx) {
     const Person& person = world_.people[person_idx];
     if (person.is_dead) continue;
-    std::fill(group_today_.begin(), group_today_.end(), GroupToday::Unrolled);
-    host_venues_ready_ = false;
-    SlotMask host_slots = 0;
+    host_day.begin(person);
     for (const EncounterType& type : plan_.types()) {
       proposeForOnePersonOneEncounter(person, person_idx, type, current_day,
-                                      day_type_idx, host_slots, out_proposals);
+                                      day_type_idx, host_day, out_proposals);
     }
-    committed_slots_[person_idx] |= host_slots;
+    committed_slots_[person_idx] |= host_day.slots;
   }
 }
 
 void CoordinatedEncounterManager::proposeForOnePersonOneEncounter(
     const Person& person, size_t person_idx, const EncounterType& type,
-    int current_day, int day_type_idx, SlotMask& host_slots,
+    int current_day, int day_type_idx, HostDay& host_day,
     std::vector<EncounterProposal>& out_proposals) {
   // Per-person deterministic RNG for MPI reproducibility
   SplitMix64 gen(mix_seed(random_seed_, person.id,
@@ -414,7 +447,8 @@ void CoordinatedEncounterManager::proposeForOnePersonOneEncounter(
   // across the types sharing the group, and across runs where encounter
   // ordering may differ).
   if (type.group >= 0 && !isFrequencyGroupBudgetAvailable(
-                             person, person_idx, type.group, current_day)) {
+                             person, person_idx, type.group, current_day,
+                             host_day)) {
     return;
   }
 
@@ -427,7 +461,7 @@ void CoordinatedEncounterManager::proposeForOnePersonOneEncounter(
   // A host still on a visit is away for the slots it covers.
   for (int s = visitSlotsLeft(person); s < static_cast<int>(slots.size());
        ++s) {
-    if (host_slots & (SlotMask(1) << s)) continue;
+    if (host_day.slots & (SlotMask(1) << s)) continue;
     if (activitiesToPropose(slots[s]) & type.trigger_mask)
       valid_slots[num_valid++] = s;
   }
@@ -446,7 +480,7 @@ void CoordinatedEncounterManager::proposeForOnePersonOneEncounter(
   int proposals_made = 0;
   for (int i = 0; i < num_valid; ++i) {
     if (proposals_made >= type_budget) break;
-    if (tryEmitForOneSlot(person, type, valid_slots[i], gen, host_slots,
+    if (tryEmitForOneSlot(person, type, valid_slots[i], gen, host_day,
                           out_proposals)) {
       proposals_made++;
     }
