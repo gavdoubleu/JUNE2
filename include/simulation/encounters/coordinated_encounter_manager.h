@@ -183,11 +183,6 @@ class CoordinatedEncounterManager {
   EncounterReply replyForOneProposal(const EncounterProposal& prop,
                                      int day_type_idx,
                                      const ProposalSet& proposal_set);
-
-  // Checks if the invitee's schedule is compatible with the encounter at the
-  // given slot
-  bool isScheduleCompatible(const Person& invitee, int slot,
-                            const EncounterType& type, int day_type_idx) const;
 };
 
 }  // namespace june

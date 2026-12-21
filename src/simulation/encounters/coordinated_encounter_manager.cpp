@@ -56,6 +56,29 @@ uint64_t slotRange(int first, int count) {
   return upto_end & ~((uint64_t{1} << begin) - 1);
 }
 
+// The person's slots on today's day type. Resolve has proved this exists:
+// every non-temporary schedule has every day type of the reference schedule,
+// with the same slot count (config_checks), cached_schedule_type_ never
+// points at a temporary schedule, and day_type_idx comes from
+// getDayTypeIndex. No code rechecks that (docs/adr/0015).
+const std::vector<TimeSlot>& todaysSlots(const Person& person,
+                                         int day_type_idx) {
+  return *person.cached_schedule_type_->slots_by_day_type_idx[day_type_idx];
+}
+
+// Activities a host may propose an encounter on in the slot: its ordinary
+// ones and its Coordinated-only Activities.
+ActivityMask activitiesToPropose(const TimeSlot& slot) {
+  return slot.allowed_activity_mask | slot.coordinated_only_activity_mask;
+}
+
+// Activities an invitee may accept an encounter on in the slot: whatever a
+// host could propose on, and the invitee-only ones besides.
+ActivityMask activitiesToAccept(const TimeSlot& slot) {
+  return activitiesToPropose(slot) |
+         slot.coordinated_invitee_only_activity_mask;
+}
+
 // Evaluate a person against a frequency group's rows (first-match wins).
 // Returns the row's position, or `no_row` if none matches (person not
 // eligible for this group).
@@ -352,36 +375,6 @@ void CoordinatedEncounterManager::emitProposals(
 }
 
 // =============================================================================
-// processProposals helpers
-// =============================================================================
-
-bool CoordinatedEncounterManager::isScheduleCompatible(
-    const Person& invitee, int slot, const EncounterType& type,
-    int day_type_idx) const {
-  const auto* sched = invitee.cached_schedule_type_;
-  if (day_type_idx < 0 ||
-      day_type_idx >= static_cast<int>(sched->slots_by_day_type_idx.size()) ||
-      sched->slots_by_day_type_idx[day_type_idx] == nullptr) {
-    return false;
-  }
-  const auto& schedule_slots = *sched->slots_by_day_type_idx[day_type_idx];
-
-  if (slot < 0 || slot >= static_cast<int>(schedule_slots.size())) {
-    return false;
-  }
-
-  // Use pre-cached masks (no string comparisons)
-  // OR in coordinated_only_activity_mask so encounters can trigger on
-  // activities that are only available via coordinated encounters, and the
-  // invitee-only mask, which counts here and not when proposing.
-  const TimeSlot& invitee_slot = schedule_slots[slot];
-  ActivityMask slot_mask = invitee_slot.allowed_activity_mask |
-                           invitee_slot.coordinated_only_activity_mask |
-                           invitee_slot.coordinated_invitee_only_activity_mask;
-  return (slot_mask & type.trigger_mask) != 0;
-}
-
-// =============================================================================
 // The day's steps, run in order by negotiateDay
 // =============================================================================
 
@@ -427,22 +420,16 @@ void CoordinatedEncounterManager::proposeForOnePersonOneEncounter(
 
   // Valid slots: today's slots the host has not committed yet, in slot
   // order, whose activities include a trigger.
-  const auto* sched = person.cached_schedule_type_;
-  if (day_type_idx < 0 ||
-      day_type_idx >= static_cast<int>(sched->slots_by_day_type_idx.size()) ||
-      sched->slots_by_day_type_idx[day_type_idx] == nullptr)
-    return;
   // resolve has checked that no day has more than kMaxSlotsPerDay slots.
-  const auto& slots = *sched->slots_by_day_type_idx[day_type_idx];
+  const std::vector<TimeSlot>& slots = todaysSlots(person, day_type_idx);
   std::array<int, kMaxSlotsPerDay> valid_slots;
   int num_valid = 0;
   // A host still on a visit is away for the slots it covers.
   for (int s = visitSlotsLeft(person); s < static_cast<int>(slots.size());
        ++s) {
     if (host_slots & (SlotMask(1) << s)) continue;
-    const ActivityMask slot_mask = slots[s].allowed_activity_mask |
-                                   slots[s].coordinated_only_activity_mask;
-    if (slot_mask & type.trigger_mask) valid_slots[num_valid++] = s;
+    if (activitiesToPropose(slots[s]) & type.trigger_mask)
+      valid_slots[num_valid++] = s;
   }
   if (num_valid == 0) return;
 
@@ -528,7 +515,8 @@ EncounterReply CoordinatedEncounterManager::replyForOneProposal(
     return reply;
   }
 
-  if (!isScheduleCompatible(invitee, prop.slot, matched, day_type_idx)) {
+  const TimeSlot& slot = todaysSlots(invitee, day_type_idx)[prop.slot];
+  if ((activitiesToAccept(slot) & matched.trigger_mask) == 0) {
     reply.status = ReplyStatus::REJECTED_SCHEDULE_CONFLICT;
     return reply;
   }
