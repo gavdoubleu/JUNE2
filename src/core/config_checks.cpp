@@ -20,8 +20,8 @@ void checkConfigConsistency(const Config& config, const WorldState& world) {
         std::to_string(kActivityMaskWidth) +
         ". Reduce the number of activity types or widen the mask type.");
   }
-  // Venue-type masks also top out at 128 bits (ActivityMask). Features with a narrower mask (e.g. the 64-bit
-  // enabled_venue_type_mask for partial presence) are checked separately
+  // Venue types share the 128 limit. Features with a narrower mask (e.g. the
+  // 64-bit enabled_venue_type_mask for partial presence) are checked separately
   // where that mask is resolved.
   constexpr size_t kVenueTypeMaskWidth = 128;
   if (world.venue_type_names.size() > kVenueTypeMaskWidth) {
@@ -36,11 +36,17 @@ void checkConfigConsistency(const Config& config, const WorldState& world) {
   // --- DESIGN-01: default_schedule_type must name a defined schedule type ---
   // If the name does not match any loaded schedule type, the simulator falls
   // back silently to schedule_types[0], which may be a different type entirely.
+  // It is people's everyday schedule, so it cannot be a temporary one.
   const auto& sched = config.schedule;
   if (!sched.schedule_types.empty()) {
     bool found = false;
     for (const auto& st : sched.schedule_types) {
       if (st.name == sched.default_schedule_type) {
+        if (st.is_temporary) {
+          throw std::runtime_error(
+              "Configuration error: default_schedule_type \"" + st.name +
+              "\" is temporary. Use a non-temporary schedule.");
+        }
         found = true;
         break;
       }
@@ -56,6 +62,43 @@ void checkConfigConsistency(const Config& config, const WorldState& world) {
           sched.default_schedule_type +
           "\" does not match any defined schedule type. Valid names: " + valid +
           ".");
+    }
+  }
+
+  // schedule_types[0] is the reference for slot boundaries, both below and at
+  // run time. A temporary schedule has no day-type slots to be compared with.
+  if (!sched.schedule_types.empty() && sched.schedule_types[0].is_temporary) {
+    const auto& reference = sched.schedule_types[0];
+    throw std::runtime_error(
+        "Configuration error: schedule type \"" + reference.name +
+        "\" is temporary but has the highest priority (" +
+        std::to_string(reference.priority) +
+        "), which would make it the reference for slot boundaries. Give it a "
+        "lower priority than a non-temporary schedule.");
+  }
+
+  // Everyone needs slots on every day of the cycle, and must come back from a
+  // trip to a schedule that has them. Later code reads those slots unchecked.
+  for (const auto& st : sched.schedule_types) {
+    if (st.is_temporary) continue;
+    for (const auto& day_type : sched.day_type_cycle) {
+      const auto slots = st.slots_by_day_type.find(day_type);
+      if (slots == st.slots_by_day_type.end() || slots->second.empty()) {
+        throw std::runtime_error("Configuration error: schedule type \"" +
+                                 st.name + "\" has no slots for day type \"" +
+                                 day_type + "\", which is in day_type_cycle.");
+      }
+    }
+  }
+  for (const auto& st : sched.schedule_types) {
+    if (st.return_schedule.empty()) continue;
+    for (const auto& target : sched.schedule_types) {
+      if (target.name == st.return_schedule && target.is_temporary) {
+        throw std::runtime_error(
+            "Configuration error: schedule type \"" + st.name +
+            "\" has return_schedule \"" + target.name +
+            "\", which is temporary. Return to a non-temporary schedule.");
+      }
     }
   }
 

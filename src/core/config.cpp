@@ -4,7 +4,7 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
-#include <iterator>
+#include <map>
 #include <random>
 #include <stdexcept>
 #include <unordered_set>
@@ -16,14 +16,6 @@
 #include "utils/mpi_utils.h"
 
 namespace june {
-
-DistributionType parseDistributionType(const std::string& s) {
-  if (s == "poisson") return DistributionType::POISSON;
-  if (s == "binomial") return DistributionType::BINOMIAL;
-  if (s == "fixed") return DistributionType::FIXED;
-  throw std::runtime_error("Unknown distribution type: '" + s +
-                           "'. Must be 'poisson', 'binomial', or 'fixed'.");
-}
 
 bool SelectionCriterion::comparesAgainstUnitNames(
     const std::string& property_path) {
@@ -908,8 +900,8 @@ std::string joinBorrowed(const std::vector<BorrowedDefault>& borrowed) {
 }  // namespace
 
 void ContactMatrixConfig::finalizeResolvedMatrices(
-    const WorldState& world,
-    const std::vector<std::string>& disease_mode_names) {
+    const WorldState& world, const std::vector<std::string>& disease_mode_names,
+    const std::vector<VirtualEncounterMatrix>& virtual_encounters) {
   // A disease that declares no modes still transmits through one unnamed
   // channel, and the FOI loop still asks for mode 0, so resolve a single
   // nameless mode for it rather than leaving an empty table behind.
@@ -998,17 +990,24 @@ void ContactMatrixConfig::finalizeResolvedMatrices(
   // venue mixes under that venue's matrix, so it needs none of its own and
   // demanding one would refuse a perfectly well-formed scenario. Sorted, so
   // the pairs reported below come out in the same order on every rank.
-  std::vector<uint8_t> virtual_ids = virtual_encounter_type_ids;
-  std::sort(virtual_ids.begin(), virtual_ids.end());
-  virtual_ids.erase(std::unique(virtual_ids.begin(), virtual_ids.end()),
-                    virtual_ids.end());
+  std::vector<VirtualEncounterMatrix> virtual_by_id = virtual_encounters;
+  std::stable_sort(virtual_by_id.begin(), virtual_by_id.end(),
+                   [](const auto& a, const auto& b) {
+                     return a.encounter_type_id < b.encounter_type_id;
+                   });
+  virtual_by_id.erase(std::unique(virtual_by_id.begin(), virtual_by_id.end(),
+                                  [](const auto& a, const auto& b) {
+                                    return a.encounter_type_id ==
+                                           b.encounter_type_id;
+                                  }),
+                      virtual_by_id.end());
+  virtual_matrix_name_by_id.assign(n_enc_types, std::string());
 
-  for (uint8_t eid : virtual_ids) {
+  for (const VirtualEncounterMatrix& virtual_encounter : virtual_by_id) {
+    const uint8_t eid = virtual_encounter.encounter_type_id;
     if (static_cast<size_t>(eid) >= n_enc_types) continue;
-    auto name_it = virtual_matrix_names.find(eid);
-    const std::string& matrix_name = name_it != virtual_matrix_names.end()
-                                         ? name_it->second
-                                         : world.encounter_type_names[eid];
+    const std::string& matrix_name = virtual_encounter.matrix_name;
+    virtual_matrix_name_by_id[eid] = matrix_name;
     for (int m = 0; m < n_modes; ++m) {
       resolved_virtual_by_id[eid][m] =
           resolveOne(matrix_name, m, /*is_virtual=*/true);
@@ -1109,6 +1108,26 @@ static ActivityMask computeActivityMaskFromNames(
     }
   }
   return mask;
+}
+
+// Every participation rate is a probability, whether or not anyone uses the
+// schedule. Sorted, so the first error reported is the same on every build.
+static void checkParticipationRates(const ScheduleType& sched_type) {
+  std::map<std::pair<std::string, std::string>, double> rates;
+  for (const auto& [day_type, rate_by_activity] :
+       sched_type.participation_by_day_type) {
+    for (const auto& [activity, rate] : rate_by_activity)
+      rates[{day_type, activity}] = rate;
+  }
+  for (const auto& [day_type_and_activity, rate] : rates) {
+    // Written so that NaN fails too.
+    if (!(rate >= 0.0 && rate <= 1.0))
+      throw std::runtime_error(
+          "schedule type '" + sched_type.name + "' participation of '" +
+          day_type_and_activity.second + "' on day type '" +
+          day_type_and_activity.first + "' must be in [0, 1], got " +
+          std::to_string(rate));
+  }
 }
 
 void ScheduleConfig::resolveSlots(const WorldState& world) {
@@ -1232,6 +1251,8 @@ void ScheduleConfig::resolveSlots(const WorldState& world) {
       sched_type.linked_activities_mask |= bit;
       sched_type.force_hybrid_mask |= bit;  // implies force_hybrid
     }
+
+    checkParticipationRates(sched_type);
 
     // Build participation_by_day_type_id[dt_idx][act_idx]
     sched_type.participation_by_day_type_id.assign(
@@ -1427,271 +1448,6 @@ void SelectionCriterion::resolveVenueOrThrow(const WorldState& world,
   if (cached_operator == Operator::UNSUPPORTED) {
     throw std::runtime_error(context + ": unsupported operator '" +
                              operator_type + "'");
-  }
-}
-
-void CoordinatedEncounterConfig::resolve(WorldState& world,
-                                         ContactMatrixConfig& contact_matrices,
-                                         const ScheduleConfig& schedule) {
-  // Follow is resolved first because it works even with encounters disabled.
-  // Each rule in the list resolves independently against the world.
-  for (FollowConfig& follow : follows) {
-    if (!follow.enabled) continue;
-    const std::string where = "follow rule '" + follow.name + "'";
-    bool has_venue = !follow.pool.venue_types.empty();
-    bool has_network = follow.usesNetwork();
-    if (has_venue == has_network) {
-      throw std::runtime_error(
-          where +
-          ": pool requires exactly one source: set either 'venue_types' "
-          "(a non-empty list) or 'network', not both and not neither");
-    }
-    if (has_network && follow.pool.venue_choice) {
-      throw std::runtime_error(where +
-                               ": pool.venue_choice only applies to a pool of "
-                               "'venue_types', not a 'network'");
-    }
-    if (has_venue) {
-      for (const std::string& vt : follow.pool.venue_types) {
-        int id = world.getVenueTypeIndex(vt);
-        if (id < 0) {
-          throw std::runtime_error(where + ": pool.venue_types '" + vt +
-                                   "' is not a venue type in this world");
-        }
-        follow.pool_venue_type_ids.push_back(id);
-      }
-    } else {
-      follow.network_idx = world.getNetworkTypeIndex(follow.pool.network);
-      if (follow.network_idx < 0) {
-        throw std::runtime_error(where + ": pool.network '" +
-                                 follow.pool.network +
-                                 "' is not a network in this world");
-      }
-    }
-    if (!follow.encounter_type.empty()) {
-      int e = world.getEncounterTypeIndex(follow.encounter_type);
-      if (e >= 0) follow.encounter_type_id = static_cast<uint8_t>(e);
-    }
-
-    // Criteria establishment resolves both criteria lists against the world. An
-    // empty list is fine and matches everyone, but a criterion the world cannot
-    // answer is a config mistake, not a filter that nobody passes.
-    auto resolveCriteria = [&](std::vector<SelectionCriterion>& criteria,
-                               const char* which) {
-      for (SelectionCriterion& c : criteria)
-        c.resolveOrThrow(world, std::string("follow.") + which);
-    };
-    resolveCriteria(follow.follower, "eligibility");
-    resolveCriteria(follow.host, "host_eligibility");
-
-    if (follow.max_followers && *follow.max_followers < 1)
-      throw std::runtime_error("follow rule '" + follow.name +
-                               "': max_followers must be at least 1");
-
-    // The three suppression lists name activities and venue types. Reject any
-    // name the world does not know rather than silently ignoring it.
-    for (const auto& a : follow.activity_exceptions) {
-      int idx = world.getActivityIndex(a);
-      if (idx < 0)
-        throw std::runtime_error("follow.activity_exceptions: '" + a +
-                                 "' is not an activity in this world");
-      follow.activity_exception_ids.push_back(static_cast<int16_t>(idx));
-    }
-    for (const auto& a : follow.follower_activity_exceptions) {
-      int idx = world.getActivityIndex(a);
-      if (idx < 0)
-        throw std::runtime_error("follow.follower_activity_exceptions: '" + a +
-                                 "' is not an activity in this world");
-      follow.follower_activity_exception_ids.push_back(
-          static_cast<int16_t>(idx));
-    }
-    for (const auto& m : follow.venue_exceptions) {
-      int idx = world.getVenueTypeIndex(m);
-      if (idx < 0)
-        throw std::runtime_error("follow.venue_exceptions: '" + m +
-                                 "' is not a venue type in this world");
-      follow.venue_exception_type_ids.push_back(static_cast<uint8_t>(idx));
-    }
-
-    // All eight pool x establishment x span combinations are implemented, so
-    // there is nothing left to reject here. The one guard that remains is the
-    // network host_eligibility case above.
-  }
-
-  if (!enabled) return;
-
-  // Frequency-group CSVs are read before the world exists, so their filter
-  // rows are checked here. Sorted, so the first error reported is the same
-  // on every build. A person's matching row is worked out once and kept
-  // (CoordinatedEncounterManager), so a filter whose answer changes with
-  // the day is refused.
-  {
-    std::vector<std::string> group_names;
-    for (const auto& [name, _] : frequency_groups) group_names.push_back(name);
-    std::sort(group_names.begin(), group_names.end());
-    for (const std::string& name : group_names) {
-      int row_num = 0;
-      for (FrequencyRow& row : frequency_groups.at(name).rows) {
-        ++row_num;
-        for (SelectionCriterion& c : row.criteria) {
-          c.resolveFixedOrThrow(world, "frequency_group '" + name +
-                                           "' row " + std::to_string(row_num));
-        }
-      }
-    }
-  }
-
-  // Build the name→id mapping over every name a virtual encounter can point
-  // at: flat matrices and per-mode matrices, which are keyed by the same kind
-  // of name (mode_matrices[name][mode]) and only split further by mode.
-  {
-    contact_matrices.matrix_name_to_id.clear();
-    std::vector<std::string> sorted_names;
-    for (auto& [name, _] : contact_matrices.matrices)
-      sorted_names.push_back(name);
-    for (auto& [name, _] : contact_matrices.mode_matrices)
-      sorted_names.push_back(name);
-    std::sort(sorted_names.begin(), sorted_names.end());
-    sorted_names.erase(std::unique(sorted_names.begin(), sorted_names.end()),
-                       sorted_names.end());
-    for (int i = 0; i < (int)sorted_names.size(); ++i)
-      contact_matrices.matrix_name_to_id.emplace(sorted_names[i], i);
-  }
-
-  // Populate encounter_type_names in WorldState if not already there
-  for (auto& enc : encounters) {
-    if (std::find(world.encounter_type_names.begin(),
-                  world.encounter_type_names.end(),
-                  enc.name) == world.encounter_type_names.end()) {
-      world.encounter_type_names.push_back(enc.name);
-    }
-
-    // Build encounter_type_id -> virtual_contact_matrix name mapping, and
-    // record which encounter types are virtual at all. The second list
-    // deliberately includes virtual encounters that named no matrix: those
-    // are the ones whose matrix is missing or misspelt, and load-time
-    // resolution reports them rather than letting them quietly pick up the
-    // scenario default.
-    if (enc.is_virtual) {
-      int type_id = world.getEncounterTypeIndex(enc.name);
-      if (type_id >= 0) {
-        if (!enc.virtual_contact_matrix.empty()) {
-          contact_matrices.virtual_matrix_names[static_cast<uint8_t>(type_id)] =
-              enc.virtual_contact_matrix;
-        }
-        contact_matrices.virtual_encounter_type_ids.push_back(
-            static_cast<uint8_t>(type_id));
-      }
-    }
-
-    // Pre-resolve caches for each encounter def. The loop above guarantees
-    // the name is in the registry, so the only way this lookup can fail is
-    // the registry outgrowing the uint8_t id: 255 is kDefaultEncounterTypeId
-    // and kUnknownVenueTypeId, so an index at or past it would alias onto
-    // "no encounter type" and silently lose the def its trigger activities,
-    // its min_attendees and its contact matrix.
-    const int encounter_type_index = world.getEncounterTypeIndex(enc.name);
-    if (encounter_type_index < 0 || encounter_type_index >= 255) {
-      throw std::runtime_error(
-          "coordinated encounters: encounter type '" + enc.name +
-          "' resolved to index " + std::to_string(encounter_type_index) +
-          "; the encounter type registry holds " +
-          std::to_string(world.encounter_type_names.size()) +
-          " names and is capped at 255");
-    }
-    enc.cached_encounter_type_id = static_cast<uint8_t>(encounter_type_index);
-    auto listNames = [](const std::vector<std::string>& names) {
-      std::string listing;
-      for (const auto& name : names) {
-        if (!listing.empty()) listing += ", ";
-        listing += name;
-      }
-      return listing;
-    };
-    const std::string where =
-        "coordinated_encounters.yaml: encounter '" + enc.name + "' ";
-
-    for (const auto& slot_name : enc.trigger_slots) {
-      if (world.getActivityIndex(slot_name) < 0) {
-        throw std::runtime_error(
-            where + "trigger_slots names '" + slot_name +
-            "', which is not an activity in this world. Activities: " +
-            listNames(world.activity_names));
-      }
-    }
-    enc.trigger_mask =
-        computeActivityMaskFromNames(enc.trigger_slots, world.activity_names);
-    if (!enc.trigger_slots.empty())
-      enc.cached_trigger_activity_idx =
-          static_cast<int16_t>(world.getActivityIndex(enc.trigger_slots[0]));
-    if (enc.rate_from_participation)
-      enc.cached_participation_rng_key = hash_name("participation:" + enc.name);
-
-    // A hop_schedule that cannot be hopped onto would leave invitees at
-    // home after the visit, silently, so it stops the load.
-    enc.cached_hop_schedule_idx = -1;
-    enc.cached_hop_return_schedule_idx = -1;
-    if (!enc.hop_schedule.empty()) {
-      const auto& types = schedule.schedule_types;
-      auto found = std::find_if(types.begin(), types.end(),
-                                [&](const ScheduleType& type) {
-                                  return type.name == enc.hop_schedule;
-                                });
-      if (found == types.end())
-        throw std::runtime_error(where + "hop_schedule '" + enc.hop_schedule +
-                                 "' is not a schedule type");
-      if (!found->is_temporary)
-        throw std::runtime_error(where + "hop_schedule '" + enc.hop_schedule +
-                                 "' is not a temporary schedule");
-      if (found->flat_slots.empty())
-        throw std::runtime_error(where + "hop_schedule '" + enc.hop_schedule +
-                                 "' has no flat_slots");
-      enc.cached_hop_schedule_idx =
-          static_cast<int16_t>(std::distance(types.begin(), found));
-      enc.cached_hop_return_schedule_idx = found->return_schedule_idx;
-    }
-
-    // A frequency_group must be declared. The loader checks this too, but a
-    // def built in code reaches here without it, and an undeclared group
-    // would silently stop the encounter proposing.
-    if (enc.frequency_group.has_value() &&
-        frequency_groups.find(*enc.frequency_group) == frequency_groups.end()) {
-      throw std::runtime_error(where + "names frequency_group '" +
-                               *enc.frequency_group +
-                               "', which is not declared in frequency_groups");
-    }
-
-    for (const auto& vname : enc.allowed_venues) {
-      if (world.getVenueTypeIndex(vname) < 0) {
-        throw std::runtime_error(
-            where + "allowed_venues names '" + vname +
-            "', which is not a venue type in this world. Venue types: " +
-            listNames(world.venue_type_names));
-      }
-    }
-
-    // Network resolution: looked up from the static network registry.
-    enc.cached_network_idx = world.getNetworkTypeIndex(enc.network);
-    if (enc.cached_network_idx < 0) {
-      throw std::runtime_error(where + "network '" + enc.network +
-                               "' is not a network in this world. Networks: " +
-                               listNames(world.network_names));
-    }
-
-    // Virtual venue type ID: use deterministic sorted registry. A name that
-    // matches no matrix is a config error; keeping whatever id was there
-    // would send this encounter's proposals to another encounter type.
-    if (enc.is_virtual && !enc.virtual_contact_matrix.empty()) {
-      auto id_it =
-          contact_matrices.matrix_name_to_id.find(enc.virtual_contact_matrix);
-      if (id_it == contact_matrices.matrix_name_to_id.end()) {
-        throw std::runtime_error("coordinated encounter '" + enc.name +
-                                 "': virtual_contact_matrix '" +
-                                 enc.virtual_contact_matrix +
-                                 "' names no contact matrix");
-      }
-      enc.cached_virtual_venue_type_id = id_it->second;
-    }
   }
 }
 
@@ -1960,50 +1716,6 @@ void VaccinationTier::resolve(const WorldState& world,
   }
 }
 
-// An encounter with rate_source: participation reads its host's
-// participation rate for the trigger activity. A day type whose slots offer
-// the trigger (allowed or coordinated-only) but which has no participation
-// row for it would silently read 0, so fail loud. An explicit 0.0 is fine.
-// Temporary schedules have no day types and are skipped, as are encounters
-// that are switched off (feature-wide or individually).
-static void checkParticipationRowsForRateSources(
-    const ScheduleConfig& schedule,
-    const CoordinatedEncounterConfig& coordinated_encounters) {
-  if (!coordinated_encounters.enabled) return;
-  auto slotOffers = [](const TimeSlot& slot, const std::string& activity) {
-    auto has = [&](const std::vector<std::string>& names) {
-      return std::find(names.begin(), names.end(), activity) != names.end();
-    };
-    return has(slot.allowed_activities) ||
-           has(slot.coordinated_only_activities);
-  };
-  for (const auto& enc : coordinated_encounters.encounters) {
-    if (!enc.enabled || !enc.rate_from_participation) continue;
-    const std::string& trigger = enc.trigger_slots.front();
-    for (const auto& sched_type : schedule.schedule_types) {
-      if (sched_type.is_temporary) continue;
-      for (const auto& [day_type, slots] : sched_type.slots_by_day_type) {
-        const bool offered = std::any_of(
-            slots.begin(), slots.end(),
-            [&](const TimeSlot& slot) { return slotOffers(slot, trigger); });
-        if (!offered) continue;
-        auto row = sched_type.participation_by_day_type.find(day_type);
-        if (row == sched_type.participation_by_day_type.end() ||
-            row->second.count(trigger) == 0) {
-          throw std::runtime_error(
-              "coordinated encounter '" + enc.name +
-              "' uses rate_source: participation, but schedule '" +
-              sched_type.name + "' offers '" + trigger + "' on day type '" +
-              day_type + "' with no participation rate for it. Add '" +
-              trigger +
-              "' to that day type's participation (0.0 is "
-              "allowed).");
-        }
-      }
-    }
-  }
-}
-
 void Config::resolve(WorldState& world) {
   checkConfigConsistency(*this, world);
   simulation.resolve(world);
@@ -2012,8 +1724,11 @@ void Config::resolve(WorldState& world) {
   activity_preferences.resolve(world);
   vaccination.resolve(world);
   contact_matrices.resolve(world);
+  // Encounters before follows: a follow rule's encounter_type may name an
+  // encounter, which is only in world.encounter_type_names once encounter
+  // resolve has added it.
   coordinated_encounters.resolve(world, contact_matrices, schedule);
-  checkParticipationRowsForRateSources(schedule, coordinated_encounters);
+  follows.resolve(world);
   performance.resolve(world);
 }
 
