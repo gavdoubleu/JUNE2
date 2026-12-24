@@ -409,6 +409,9 @@ if(BUILD_TESTING)
       test_partial_presence_foi
 
       test_follow
+      follow/test_follow_bonds
+      follow/test_follow_placement
+      follow/test_follow_trips
       test_policy
       test_infection_seed_loader
       test_infection_seeder
