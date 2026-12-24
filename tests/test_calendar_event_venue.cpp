@@ -339,13 +339,10 @@ activity_rules:
   activity_manager.setCurrentDay(1);
   activity_manager.assignActivitiesFromSchedule(0, 0, locations);
 
-  // Backward scan on day 1 from the hop as it stood before that slot's
-  // increment, temp_slot_progress=1:
+  // Backward scan on day 1 from the slot that just ran, k=1:
   //   hop_start_day=hopStartDay(1,1,1)=0; k=0: logical_day=0 → v_forward.
-  ScheduleHop hop_before_slot = world.people[0].schedule_hop;
-  hop_before_slot.temp_slot_progress = 1;
   const auto [v_back, s_back] = activity_manager.findLastNonNullVenueOnHop(
-      world.people[0], hop_before_slot);
+      world.people[0], config.schedule.schedule_types[1], /*slot_index=*/1);
 
   CHECK(v_forward >= 0);
   CHECK(v_back == v_forward);

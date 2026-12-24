@@ -76,14 +76,18 @@ class ActivityManager {
   void assignActivitiesFromSchedule(int time_slot_index, int day_type_idx,
                                     std::vector<PersonLocation>& locations);
 
+  // People whose trip ended in the slot last assigned: they spent the slot on
+  // the trip, though their hop is already cleared. In world order.
+  const std::vector<PersonId>& tripsEnded() const { return trips_ended_; }
+
   // Scans backwards through a hop's flat_slots to find the last slot that
   // produced a real venue (venue_id >= 0). Used to resolve a pin venue when
-  // the policy fires during a no_venue transit slot. `hop` is the hop state
-  // as it stood when that slot ran, before advanceHoppedSchedule moved it on:
-  // the person's own hop is already cleared once the final slot has run.
+  // the policy fires during a no_venue transit slot. `slot_index` is that
+  // slot's HopSlot::index on `hopped`; the person's own hop is not read, as it
+  // is already cleared once the final slot has run.
   // Falls back to home residence if no prior overnight slot is found.
   std::pair<VenueId, SubsetIndex> findLastNonNullVenueOnHop(
-      const Person& person, const ScheduleHop& hop);
+      const Person& person, const ScheduleType& hopped, int16_t slot_index);
 
  private:
   WorldState& world_;
@@ -104,6 +108,10 @@ class ActivityManager {
   // Current simulation day as an integer (set by Simulator::simulateDay). Used
   // to derive hopped-slot day types without fp drift.
   int current_sim_day_ = 0;
+
+  // See tripsEnded(). Emptied as each slot's assignment starts; not
+  // checkpointed.
+  std::vector<PersonId> trips_ended_;
 
   // Select activity for a person based on time slot and participation rates
   // Returns activity index (int16_t) instead of string for performance
@@ -374,12 +382,12 @@ class ActivityManager {
       const Person& person, const ScheduleType& hopped, int16_t k,
       int hop_start_day, const PersonLocation* previous_location = nullptr);
 
-  // Handles a person who is currently on a hopped (temporary) schedule.
+  // Handles a person who is currently on `hopped`, a temporary schedule.
   // Assigns from flat_slots[schedule_hop.temp_slot_progress] and advances it.
-  // Auto-returns the person when all flat_slots are exhausted.
-  // Returns true if the person was handled (caller should continue the loop).
-  bool advanceHoppedSchedule(Person& person, PersonLocation& loc,
-                             size_t person_array_idx);
+  // Auto-returns the person when all flat_slots are exhausted, and lists them
+  // in trips_ended_. Returns the slot that ran.
+  HopSlot advanceHoppedSchedule(Person& person, const ScheduleType& hopped,
+                                PersonLocation& loc, size_t person_array_idx);
 };
 
 }  // namespace june

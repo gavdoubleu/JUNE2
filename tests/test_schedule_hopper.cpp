@@ -830,13 +830,6 @@ Config makeHopEndConfig(WorldState& world,
   return config;
 }
 
-// The hop as it stands just before its final slot runs.
-ScheduleHop finalSlotHop(int16_t slot_count) {
-  ScheduleHop hop = ScheduleHop::begin(/*hop_idx=*/1, /*return_idx=*/-1);
-  hop.temp_slot_progress = static_cast<int16_t>(slot_count - 1);
-  return hop;
-}
-
 // A sick person under a symptom freeze that fires on no_venue slots. Owns the
 // disease so it outlives the Infection.
 struct SickTravellerFreeze {
@@ -907,8 +900,8 @@ TEST_CASE("Pin Venue of a hop's final slot is the last venue on the hop") {
   ActivityManager manager(world, config);
   manager.setCurrentDay(0);
 
-  auto [venue, subset] =
-      manager.findLastNonNullVenueOnHop(world.people[0], finalSlotHop(2));
+  auto [venue, subset] = manager.findLastNonNullVenueOnHop(
+      world.people[0], config.schedule.schedule_types[1], /*slot_index=*/1);
 
   CHECK(venue == 1);  // lodge_a, from the earlier slot
 }
@@ -919,8 +912,8 @@ TEST_CASE("Pin Venue of a hop with no venue on any slot is the residence") {
   ActivityManager manager(world, config);
   manager.setCurrentDay(0);
 
-  auto [venue, subset] =
-      manager.findLastNonNullVenueOnHop(world.people[0], finalSlotHop(2));
+  auto [venue, subset] = manager.findLastNonNullVenueOnHop(
+      world.people[0], config.schedule.schedule_types[1], /*slot_index=*/1);
 
   CHECK(venue == 0);  // home
 }
@@ -931,8 +924,71 @@ TEST_CASE("Pin Venue of a hop with no venue and no residence is none") {
   ActivityManager manager(world, config);
   manager.setCurrentDay(0);
 
-  auto [venue, subset] =
-      manager.findLastNonNullVenueOnHop(world.people[0], finalSlotHop(2));
+  auto [venue, subset] = manager.findLastNonNullVenueOnHop(
+      world.people[0], config.schedule.schedule_types[1], /*slot_index=*/1);
 
   CHECK(venue == -1);
+}
+
+// =============================================================================
+// Trips ended: the people whose trip ran its last slot in the slot just assigned
+// =============================================================================
+
+TEST_CASE("tripsEnded lists a person only in the slot their trip ends") {
+  WorldState world = makeHopEndWorld(/*with_residence=*/true);
+  const PersonId traveller = world.people[0].id;
+
+  SUBCASE("two slots") {
+    Config config = makeHopEndConfig(world, {"no_venue", "lodge_a"});
+    ActivityManager manager(world, config);
+    manager.assignScheduleTypes();
+    std::vector<PersonLocation> locations(1);
+
+    CHECK(manager.tripsEnded().empty());
+    manager.assignActivitiesFromSchedule(0, 0, locations);
+    CHECK(manager.tripsEnded().empty());
+    manager.assignActivitiesFromSchedule(0, 0, locations);
+    CHECK(manager.tripsEnded() == std::vector<PersonId>{traveller});
+    CHECK(locations[0].venue_id == 1);
+    manager.assignActivitiesFromSchedule(0, 0, locations);
+    CHECK(manager.tripsEnded().empty());
+  }
+  SUBCASE("repeating: only the last cycle ends the trip") {
+    Config config = makeHopEndConfig(world, {"lodge_a"});
+    world.people[0].schedule_hop = ScheduleHop::begin(1, -1, /*repeats=*/1);
+    ActivityManager manager(world, config);
+    manager.assignScheduleTypes();
+    std::vector<PersonLocation> locations(1);
+
+    manager.assignActivitiesFromSchedule(0, 0, locations);
+    CHECK(manager.tripsEnded().empty());
+    manager.assignActivitiesFromSchedule(0, 0, locations);
+    CHECK(manager.tripsEnded() == std::vector<PersonId>{traveller});
+  }
+  SUBCASE("a last slot with no venue") {
+    Config config = makeHopEndConfig(world, {"lodge_a", "no_venue"});
+    ActivityManager manager(world, config);
+    manager.assignScheduleTypes();
+    std::vector<PersonLocation> locations(1);
+
+    manager.assignActivitiesFromSchedule(0, 0, locations);
+    manager.assignActivitiesFromSchedule(0, 0, locations);
+    CHECK(locations[0].venue_id == -1);
+    CHECK(manager.tripsEnded() == std::vector<PersonId>{traveller});
+  }
+  SUBCASE("slots supplied by the caller") {
+    Config config = makeHopEndConfig(world, {"lodge_a"});
+    TimeSlot at_home;
+    at_home.name = "day";
+    at_home.allowed_activities = {"residence"};
+    resolveSlotIndices(at_home, world);
+    ActivityManager manager(world, config);
+    manager.assignScheduleTypes();
+    std::vector<PersonLocation> locations(1);
+
+    manager.assignActivities(at_home, 0, locations);
+    CHECK(manager.tripsEnded() == std::vector<PersonId>{traveller});
+    manager.assignActivities(at_home, 0, locations);
+    CHECK(manager.tripsEnded().empty());
+  }
 }

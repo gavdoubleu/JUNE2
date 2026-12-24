@@ -399,17 +399,17 @@ TEST_CASE("replies: a repeated or swapped visit blocks the slots it has left") {
 
   SUBCASE("repeating, one full cycle done") {
     hop = ScheduleHop::begin(0, -1, /*repeats=*/1);
-    for (int step = 0; step < 2; ++step) hop.advanceAndCheckComplete(trip_slots);
+    for (int step = 0; step < 2; ++step) hop.advance(trip_slots);
     slots_left = 2;
   }
   SUBCASE("repeating, part way through the second cycle") {
     hop = ScheduleHop::begin(0, -1, /*repeats=*/1);
-    for (int step = 0; step < 3; ++step) hop.advanceAndCheckComplete(trip_slots);
+    for (int step = 0; step < 3; ++step) hop.advance(trip_slots);
     slots_left = 1;
   }
   SUBCASE("swapped onto the trip from a longer schedule") {
     hop = ScheduleHop::begin(/*hop_idx=*/1, -1);
-    for (int step = 0; step < 3; ++step) hop.advanceAndCheckComplete(6);
+    for (int step = 0; step < 3; ++step) hop.advance(6);
     hop.swapTarget(0);
     slots_left = 1;
   }

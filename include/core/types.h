@@ -213,6 +213,12 @@ struct ScheduleEntry {
 // =============================================================================
 // Schedule Hop - Temporary or permanent departure from a Person's schedule
 // =============================================================================
+// The slot a hop just ran.
+struct HopSlot {
+  int16_t index;    // absolute flat_slots index, running on through repeats
+  bool ended_trip;  // it was the trip's last slot
+};
+
 struct ScheduleHop {
   int16_t hopped_schedule_id =
       -1;  // index into ScheduleConfig::schedule_types; -1 = no hop
@@ -234,8 +240,8 @@ struct ScheduleHop {
   }
 
   // Hop-start day from an explicit flat-slot index k. n = flat_slots.size().
-  // Both advanceHoppedSchedule and findLastNonNullVenueOnHop pass
-  // temp_slot_progress as it stood before the slot's increment.
+  // Both advanceHoppedSchedule and findLastNonNullVenueOnHop pass the index of
+  // the slot being run.
   static int hopStartDay(int current_sim_day, int16_t n, int16_t k) {
     return current_sim_day - k / n;
   }
@@ -247,20 +253,20 @@ struct ScheduleHop {
                                       : permanent_schedule_id;
   }
 
-  // Advance by one slot. Returns true when the hop cycle completes (caller
-  // auto-returns the person).
-  bool advanceAndCheckComplete(int16_t n) {
-    ++temp_slot_progress;
-    if (temp_slot_progress % n != 0) return false;
+  // Advance by one slot and report the slot that ran. When it ended the trip,
+  // the caller auto-returns the person.
+  HopSlot advance(int16_t n) {
+    const int16_t index = temp_slot_progress++;
+    if (temp_slot_progress % n != 0) return {index, false};
     if (repeats_remaining > 0) {
       --repeats_remaining;
-      return false;
+      return {index, false};
     }
-    return true;
+    return {index, true};
   }
 
-  // How many more advances until advanceAndCheckComplete(n) returns true, over
-  // every repeat left. At least 1.
+  // How many more advances until advance(n) reports the trip ended, over every
+  // repeat left. At least 1.
   int slotsLeft(int16_t n) const {
     return (repeats_remaining + 1) * n - temp_slot_progress % n;
   }

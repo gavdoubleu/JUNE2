@@ -214,6 +214,27 @@ TEST_CASE("Visit hop - stays the night, then returns to their own schedule") {
         &rig.config.schedule.schedule_types[VisitRig::kOwn]);
 }
 
+TEST_CASE("Visit hop - a visit starting in a trip's last slot hides neither") {
+  VisitRig rig;
+  ActivityManager manager(rig.world, rig.config);
+  manager.assignScheduleTypes();
+  manager.precomputeSchedules();
+  auto& person = rig.world.people[1];
+  person.schedule_hop = ScheduleHop::begin(VisitRig::kTravel, VisitRig::kOwn);
+  person.schedule_hop.temp_slot_progress = 2;  // the last of three slots
+  auto locs = rig.locations();
+  manager.assignActivitiesFromSchedule(0, 0, locs);
+  // The trip is over, so the encounter in this same slot starts a visit
+  rig.attend("visit");
+  CHECK(person.schedule_hop.hopped_schedule_id == VisitRig::kTrip);
+  CHECK(person.schedule_hop.temp_slot_progress == 1);
+  CHECK(manager.tripsEnded() == std::vector<PersonId>{person.id});
+  // The visit's own night slot ends nothing
+  manager.assignActivitiesFromSchedule(0, 0, locs);
+  CHECK(person.schedule_hop.isActive());
+  CHECK(manager.tripsEnded().empty());
+}
+
 TEST_CASE("Visit hop - a bad hop_schedule stops the load") {
   VisitRig rig;
   auto& def = rig.config.coordinated_encounters.encounters[0];

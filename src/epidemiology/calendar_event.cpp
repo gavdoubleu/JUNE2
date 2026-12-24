@@ -123,8 +123,7 @@ void CalendarEventManager::triggerEventsForDay(
         continue;
       }
 
-      // Deferred onset: no advance here; slot 0 runs on the first
-      // advanceAndCheckComplete.
+      // Deferred onset: no advance here; slot 0 runs on the first advance.
       person.schedule_hop = ScheduleHop::begin(event.schedule_type_idx, -1,
                                                event.duration_days - 1);
       active_event_[person.id] = event.calendar_event_id;

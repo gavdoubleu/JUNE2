@@ -183,14 +183,10 @@ std::tuple<int16_t, VenueId, SubsetIndex> ActivityManager::resolveHopSlot(
   return {act, v, sub};
 }
 
-bool ActivityManager::advanceHoppedSchedule(Person& person, PersonLocation& loc,
-                                            size_t person_array_idx) {
-  const ScheduleType& hopped =
-      config_.schedule.schedule_types[person.schedule_hop.hopped_schedule_id];
-  if (!hopped.is_temporary) {
-    return false;
-  }
-
+HopSlot ActivityManager::advanceHoppedSchedule(Person& person,
+                                               const ScheduleType& hopped,
+                                               PersonLocation& loc,
+                                               size_t person_array_idx) {
   // temp_slot_progress is kept monotonically increasing across day-boundary
   // wraps so that findLastNonNullVenueOnHop can scan back through previous
   // repeats via (k % n).  This slot runs before the increment, so its absolute
@@ -211,18 +207,21 @@ bool ActivityManager::advanceHoppedSchedule(Person& person, PersonLocation& loc,
   loc.person_array_index = person_array_idx;
 
   // Advance one slot; auto-return when a full cycle completes with no repeats.
-  if (person.schedule_hop.advanceAndCheckComplete(n)) {
+  const HopSlot hop_slot = person.schedule_hop.advance(n);
+  if (hop_slot.ended_trip) {
     int16_t return_to = person.schedule_hop.effectiveReturnSchedule(
         static_cast<int16_t>(person.schedule_type_id));
     person.cached_schedule_type_ = &config_.schedule.schedule_types[return_to];
     person.schedule_hop.clear();
+    trips_ended_.push_back(person.id);
   }
-  return true;
+  return hop_slot;
 }
 
 void ActivityManager::assignActivities(const TimeSlot& slot, int day_type_idx,
                                        std::vector<PersonLocation>& locations) {
   ensureIndicesCached();
+  trips_ended_.clear();
   // Assign each person to an activity
   for (size_t i = 0; i < world_.people.size(); ++i) {
     Person& person = world_.people[i];
@@ -368,6 +367,7 @@ void ActivityManager::assignActivitiesFromSchedule(
     int time_slot_index, int day_type_idx,
     std::vector<PersonLocation>& locations) {
   ensureIndicesCached();
+  trips_ended_.clear();
 
   // Compute time_key for per-person deterministic RNG
   uint64_t time_key =
@@ -731,12 +731,11 @@ void ActivityManager::assignHoppedSlot(Person& person, size_t person_array_idx,
   const size_t i = person_array_idx;
   const ScheduleType& hopped_sched =
       config_.schedule.schedule_types[person.schedule_hop.hopped_schedule_id];
-  // advanceHoppedSchedule clears the hop after its final slot; the pin
-  // back-scan below needs the hop as it stood when this slot ran.
-  const ScheduleHop hop_before_slot = person.schedule_hop;
+  int16_t hop_slot_index = -1;  // stays -1 off a temporary schedule
 
   if (hopped_sched.is_temporary) {
-    advanceHoppedSchedule(person, locations[i], i);
+    hop_slot_index =
+        advanceHoppedSchedule(person, hopped_sched, locations[i], i).index;
   } else {
     // Non-temporary hop: execute the caller's slot or the indexed hopped
     // schedule slot, depending on which assignment path invoked us.
@@ -772,7 +771,8 @@ void ActivityManager::assignHoppedSlot(Person& person, size_t person_array_idx,
     VenueId effective_venue = locations[i].venue_id;
     SubsetIndex effective_subset = locations[i].subset_index;
     if (effective_venue < 0 && hopped_sched.is_temporary) {
-      auto [lv, ls] = findLastNonNullVenueOnHop(person, hop_before_slot);
+      auto [lv, ls] =
+          findLastNonNullVenueOnHop(person, hopped_sched, hop_slot_index);
       effective_venue = lv;
       effective_subset = ls;
     }
@@ -786,30 +786,22 @@ void ActivityManager::assignHoppedSlot(Person& person, size_t person_array_idx,
 }
 
 std::pair<VenueId, SubsetIndex> ActivityManager::findLastNonNullVenueOnHop(
-    const Person& person, const ScheduleHop& hop) {
+    const Person& person, const ScheduleType& hopped, int16_t slot_index) {
   ensureIndicesCached();
-  // A cleared hop has no schedule to scan. Optimised builds do not crash on
-  // that by themselves, so say so.
-  if (!hop.isActive())
-    throw std::runtime_error("Pin Venue scan: person " +
-                             std::to_string(person.id) + " has no active hop.");
-  // temp_slot_progress is monotonically increasing (not reset on day-boundary
+  // slot_index is monotonically increasing (not reset on day-boundary
   // wrap).  k iterates backward through the sequence of executed slots; s = k
   // % n gives the actual flat_slots index and the deterministic key, so each
   // logical slot always hashes identically regardless of which repeat it falls
   // in.  When k crosses a day boundary (k < n), the modulo naturally reaches
   // back into the previous repeat's slots.
-  const ScheduleType& hopped =
-      config_.schedule.schedule_types[hop.hopped_schedule_id];
   const int16_t n = static_cast<int16_t>(hopped.flat_slots.size());
-  // `hop` predates advanceHoppedSchedule's increment, so the no-venue transit
-  // slot that just executed is at absolute index temp_slot_progress; hence
-  // hop_start_day = current_sim_day_ - temp_slot_progress / n.  resolveHopSlot
-  // then derives each scanned slot's day type from hop_start_day + k / n,
-  // matching the forward path.
+  // The no-venue transit slot that just executed is at slot_index; hence
+  // hop_start_day = current_sim_day_ - slot_index / n.  resolveHopSlot then
+  // derives each scanned slot's day type from hop_start_day + k / n, matching
+  // the forward path.
   const int hop_start_day =
-      ScheduleHop::hopStartDay(current_sim_day_, n, hop.temp_slot_progress);
-  for (int16_t k = hop.temp_slot_progress - 1; k >= 0; --k) {
+      ScheduleHop::hopStartDay(current_sim_day_, n, slot_index);
+  for (int16_t k = slot_index - 1; k >= 0; --k) {
     auto [prev_act, v, sub] = resolveHopSlot(person, hopped, k, hop_start_day);
     if (v >= 0) return {v, sub};
   }

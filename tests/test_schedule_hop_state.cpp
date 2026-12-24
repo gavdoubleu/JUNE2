@@ -11,43 +11,70 @@ TEST_CASE("begin then advance completes after one full cycle") {
   ScheduleHop hop = ScheduleHop::begin(/*hop_idx=*/2, /*return_idx=*/-1);
   CHECK(hop.isActive());
   const int16_t n = 3;
-  CHECK_FALSE(hop.advanceAndCheckComplete(n));  // progress 0 -> 1
-  CHECK_FALSE(hop.advanceAndCheckComplete(n));  // 1 -> 2
-  CHECK(hop.advanceAndCheckComplete(n));        // 2 -> 3, cycle complete
+  CHECK_FALSE(hop.advance(n).ended_trip);  // progress 0 -> 1
+  CHECK_FALSE(hop.advance(n).ended_trip);  // 1 -> 2
+  CHECK(hop.advance(n).ended_trip);        // 2 -> 3, cycle complete
 }
 
 TEST_CASE("repeats_remaining defers completion until exhausted") {
   ScheduleHop hop = ScheduleHop::begin(1, -1, /*repeats=*/2);
   const int16_t n = 2;
   // Cycle 1: completes a full cycle but two repeats remain -> 2 -> 1, no return.
-  CHECK_FALSE(hop.advanceAndCheckComplete(n));
-  CHECK_FALSE(hop.advanceAndCheckComplete(n));
+  CHECK_FALSE(hop.advance(n).ended_trip);
+  CHECK_FALSE(hop.advance(n).ended_trip);
   CHECK(hop.repeats_remaining == 1);
   // Cycle 2: 1 -> 0, still no return.
-  CHECK_FALSE(hop.advanceAndCheckComplete(n));
-  CHECK_FALSE(hop.advanceAndCheckComplete(n));
+  CHECK_FALSE(hop.advance(n).ended_trip);
+  CHECK_FALSE(hop.advance(n).ended_trip);
   CHECK(hop.repeats_remaining == 0);
   // Cycle 3: no repeats left -> completes.
-  CHECK_FALSE(hop.advanceAndCheckComplete(n));
-  CHECK(hop.advanceAndCheckComplete(n));
+  CHECK_FALSE(hop.advance(n).ended_trip);
+  CHECK(hop.advance(n).ended_trip);
 }
 
 TEST_CASE("single-slot zero-repeat hop completes on first advance") {
   // Regression guard for the immediate-onset n = 1 edge: one advance must
   // report completion, with no spurious repeat decrement.
   ScheduleHop hop = ScheduleHop::begin(0, -1, /*repeats=*/0);
-  CHECK(hop.advanceAndCheckComplete(1));
+  CHECK(hop.advance(1).ended_trip);
   CHECK(hop.repeats_remaining == 0);
 }
 
+TEST_CASE("advance reports the slot that ran and whether the trip ended") {
+  // Runs the hop to its end, checking every slot's index on the way.
+  auto checkSlots = [](ScheduleHop hop, int16_t n, int first_index,
+                       int last_index) {
+    for (int index = first_index; index <= last_index; ++index) {
+      CAPTURE(index);
+      const HopSlot slot = hop.advance(n);
+      CHECK(slot.index == index);
+      CHECK(slot.ended_trip == (index == last_index));
+    }
+  };
+
+  SUBCASE("one slot") { checkSlots(ScheduleHop::begin(0, -1), 1, 0, 0); }
+  SUBCASE("several slots") { checkSlots(ScheduleHop::begin(0, -1), 3, 0, 2); }
+  SUBCASE("repeats: the index runs on through each cycle") {
+    checkSlots(ScheduleHop::begin(0, -1, /*repeats=*/2), 2, 0, 5);
+  }
+  SUBCASE("one slot, repeating") {
+    checkSlots(ScheduleHop::begin(0, -1, /*repeats=*/2), 1, 0, 2);
+  }
+  SUBCASE("slot 0 already consumed") {
+    ScheduleHop hop = ScheduleHop::begin(0, -1);
+    hop.consumeSlot0();
+    checkSlots(hop, 3, 1, 2);
+  }
+}
+
 TEST_CASE("slotsLeft counts the advances until the hop completes") {
-  // Checked against advanceAndCheckComplete itself, at every step.
+  // Checked against advance itself, at every step.
   auto checkUntilComplete = [](ScheduleHop hop, int16_t n, int expected) {
     CHECK(hop.slotsLeft(n) == expected);
     for (int left = expected; left > 0; --left) {
       CAPTURE(left);
       CHECK(hop.slotsLeft(n) == left);
-      CHECK(hop.advanceAndCheckComplete(n) == (left == 1));
+      CHECK(hop.advance(n).ended_trip == (left == 1));
     }
   };
 
@@ -67,7 +94,7 @@ TEST_CASE("slotsLeft counts the advances until the hop completes") {
   }
   SUBCASE("swapped to a shorter schedule") {
     ScheduleHop hop = ScheduleHop::begin(0, -1);
-    for (int step = 0; step < 5; ++step) hop.advanceAndCheckComplete(8);
+    for (int step = 0; step < 5; ++step) hop.advance(8);
     hop.swapTarget(1);
     checkUntilComplete(hop, 4, 3);
   }
@@ -102,7 +129,7 @@ TEST_CASE("setPermanent activates without touching progress or repeats") {
 
 TEST_CASE("clear resets every field to inactive defaults") {
   ScheduleHop hop = ScheduleHop::begin(2, 4, /*repeats=*/3);
-  hop.advanceAndCheckComplete(2);  // dirty temp_slot_progress
+  hop.advance(2);  // dirty temp_slot_progress
   hop.clear();
   CHECK_FALSE(hop.isActive());
   CHECK(hop.hopped_schedule_id == -1);
