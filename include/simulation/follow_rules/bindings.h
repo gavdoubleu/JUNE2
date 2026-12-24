@@ -20,7 +20,7 @@ namespace june {
 namespace follow_detail {
 
 // The venues that feed a person's pool, after venue_choice. Sorted by id.
-// key_day holds a random choice: 0 for a standing rule, the trip's start day
+// key_day holds a random choice: 0 for a standing rule, the day the host enrols
 // for a hop rule.
 std::vector<VenueId> poolVenues(const WorldState& world, const FollowConfig& fc,
                                 uint64_t seed, const Person& person,
@@ -98,9 +98,10 @@ FollowPeople buildFollowPeople(
 std::vector<int32_t> gatherAllRanks(const std::vector<int32_t>& local,
                                     bool exchange);
 
-// A host's deterministic per-(seed, host, day) probability roll.
+// A host's deterministic per-(seed, host, day) probability roll. key_day is as
+// for poolVenues.
 bool hostRollsFollow(const FollowConfig& fc, uint64_t seed, PersonId host,
-                     int hop_start_day);
+                     int key_day);
 
 // Rebuild the criteria bindings from scratch: every eligible person follows the
 // lowest-id eligible host in its pool, as the table says.
@@ -152,9 +153,8 @@ bool strandsRider(const RuntimeGroupAllocator& allocator,
 // Stochastic enrolment: each host rolls once and gathers followers from its
 // pool and binds the followers this rank owns.
 void enrolFollowHosts(
-    WorldState& world, const FollowConfig& fc, const ScheduleConfig& sched,
-    uint64_t seed, bool standing, const FollowPeople& people,
-    std::unordered_set<PersonId>& active_hosts,
+    WorldState& world, const FollowConfig& fc, uint64_t seed, bool standing,
+    const FollowPeople& people, std::unordered_set<PersonId>& active_hosts,
     std::unordered_map<PersonId, PersonId>& follower_host, int current_day,
     std::vector<std::pair<PersonId, PersonId>>* remote_invites,
     std::unordered_map<PersonId, PersonId>* new_follows, bool exchange);

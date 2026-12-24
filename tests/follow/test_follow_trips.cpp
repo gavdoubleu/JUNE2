@@ -12,6 +12,7 @@
 
 #include "doctest.h"
 #include "follow/follow_fixtures.h"
+#include "simulation/follow_rules/bindings.h"
 
 using namespace june;
 using namespace june::follow_fixtures;
@@ -128,17 +129,13 @@ TEST_CASE("a trip's follower is released at its end and gathered on the next") {
   }
 }
 
-TEST_CASE("a trip's roll is keyed on the day the trip started") {
-  // 200 households of an adult and a child; trips last four slots a repeat,
-  // one day.
+TEST_CASE("a trip's roll is keyed on the day the host enrols") {
+  // 200 households of an adult and a child.
   const PersonId people = 400;
   WorldState world =
       buildHouseholds(std::vector<std::vector<float>>(200, {40.f, 5.f}));
   FollowConfig rule = stochasticRule(FollowConfig::Span::Hop);
   rule.probability = 0.5;
-  ScheduleConfig schedule;
-  schedule.schedule_types.resize(1);
-  schedule.schedule_types[0].flat_slots.resize(4);
 
   // Who is gathered in a slot by hosts all slots_done into a trip.
   auto gathered = [&](FollowSlots& slots, double time, int16_t slots_done) {
@@ -146,23 +143,69 @@ TEST_CASE("a trip's roll is keyed on the day the trip started") {
       slots.startTrip(host, slots_done);
     return newBonds(slots.run(time));
   };
+  // Who a roll under this day would gather.
+  auto rolledUnder = [&](int day) {
+    Bonds bonds;
+    for (PersonId host = 0; host < people; host += 2)
+      if (follow_detail::hostRollsFollow(rule, kFollowSeed, host, day))
+        bonds[host + 1] = host;
+    return bonds;
+  };
+  REQUIRE(rolledUnder(3).size() > 50);
+  REQUIRE(rolledUnder(3).size() < 150);
+  REQUIRE(rolledUnder(3) != rolledUnder(5));
 
-  FollowSlots slots(world, {rule}, schedule);
-  const Bonds first = gathered(slots, 3.0, 0);
-  CHECK(first.size() > 50);
-  CHECK(first.size() < 150);
-  for (PersonId host = 0; host < people; host += 2) slots.endTrip(host);
-  slots.run(4.0);
-  const Bonds second = gathered(slots, 5.0, 0);
-  CHECK(!second.empty());
-  CHECK(first != second);
+  SUBCASE("each trip rolls afresh") {
+    FollowSlots slots(world, {rule});
+    CHECK(gathered(slots, 3.0, 1) == rolledUnder(3));
+    for (PersonId host = 0; host < people; host += 2) slots.endTrip(host);
+    slots.run(4.0);
+    CHECK(gathered(slots, 5.0, 1) == rolledUnder(5));
+  }
+  SUBCASE("a trip of one slot a day rolls once, under its first day") {
+    // The first slot has run by the time follows are settled, so a trip start
+    // worked out from slots done would come out a day early.
+    FollowSlots slots(world, {rule});
+    CHECK(gathered(slots, 3.0, 1) == rolledUnder(3));
+    CHECK(gathered(slots, 4.0, 2).empty());
+    CHECK(gathered(slots, 5.0, 3).empty());
+    CHECK(saved(slots).bonds.size() == rolledUnder(3).size());
+  }
+  SUBCASE("a trip first seen part way through rolls under that day") {
+    FollowSlots slots(world, {rule});
+    CHECK(gathered(slots, 5.25, 9) == rolledUnder(5));
+  }
+}
 
-  // A manager that first sees a trip part way through rolls as it would have
-  // on the trip's first day.
-  FollowSlots late_first(world, {rule}, schedule);
-  CHECK(gathered(late_first, 4.25, 5) == first);
-  FollowSlots late_second(world, {rule}, schedule);
-  CHECK(gathered(late_second, 7.75, 11) == second);
+TEST_CASE("a trip's random pool venue is drawn under the day the host enrols") {
+  // Host 3h is in two venues, each shared with one child.
+  const PersonId hosts = 100;
+  std::vector<float> ages;
+  std::vector<std::vector<PersonId>> venues;
+  for (PersonId h = 0; h < hosts; ++h) {
+    ages.insert(ages.end(), {40.f, 5.f, 5.f});
+    venues.push_back({3 * h, 3 * h + 1});
+    venues.push_back({3 * h, 3 * h + 2});
+  }
+  WorldState world = buildSharedVenues(ages, venues);
+  FollowConfig rule = stochasticRule(FollowConfig::Span::Hop);
+  rule.pool.venue_choice = FollowPool::VenueChoice::Random;
+
+  auto drawnUnder = [&](int day) {
+    Bonds bonds;
+    for (PersonId h = 0; h < hosts; ++h) {
+      const std::vector<VenueId> drawn = follow_detail::poolVenues(
+          world, rule, kFollowSeed, world.people[3 * h], day);
+      REQUIRE(drawn.size() == 1);
+      bonds[drawn[0] == 2 * h ? 3 * h + 1 : 3 * h + 2] = 3 * h;
+    }
+    return bonds;
+  };
+  REQUIRE(drawnUnder(3) != drawnUnder(2));
+
+  FollowSlots slots(world, {rule});
+  for (PersonId h = 0; h < hosts; ++h) slots.startTrip(3 * h, 1);
+  CHECK(newBonds(slots.run(3.0)) == drawnUnder(3));
 }
 
 TEST_CASE("a standing host rolls once, so never gathers someone freed later") {

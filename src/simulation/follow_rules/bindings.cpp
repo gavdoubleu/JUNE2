@@ -37,8 +37,8 @@ void sortUnique(std::vector<T>& v) {
 // duplicates, so the result does not depend on how the world file orders a
 // person's activities. A random choice is one draw per (seed, rule, person,
 // key_day): the caller passes day 0 for a standing rule so the venue is held
-// for the run, and the trip's start day for a hop rule so it is held for the
-// trip.
+// for the run, and the day the host enrols for a hop rule. A host enrols once a
+// trip, so that venue is held for the trip.
 std::vector<VenueId> poolVenues(const WorldState& world, const FollowConfig& fc,
                                 uint64_t seed, const Person& person,
                                 int key_day) {
@@ -376,19 +376,20 @@ void rebuildCriteriaBindings(
 }
 
 // A host passes its once-per-trip probability roll. Deterministic per
-// (seed, host, hop-start day) so the same host commits the same way at any rank
-// count and stays committed for every day of a multi-day trip.
+// (seed, host, key_day) so the same host commits the same way at any rank
+// count.
 bool hostRollsFollow(const FollowConfig& fc, uint64_t seed, PersonId host,
-                     int hop_start_day) {
+                     int key_day) {
   if (fc.probability >= 1.0) return true;
   SplitMix64 rng(mix_seed(seed, static_cast<uint64_t>(host),
-                          static_cast<uint64_t>(hop_start_day)));
+                          static_cast<uint64_t>(key_day)));
   return uniform01(rng) < fc.probability;
 }
 
 // A host rolls once to gather followers from its pool. For a hop span the host
-// must be on a trip and the roll is keyed on the trip's start day, so a trip
-// resumed from a checkpoint mid-way re-rolls the same way. For a standing span
+// must be on a trip and the roll is keyed on the day the host enrols, normally
+// the trip's first. active_hosts, which a checkpoint keeps, stops the host
+// rolling again on a later day of the trip. For a standing span
 // there is no trip: any alive host rolls once, keyed on (seed, host) with a
 // fixed day of 0, so re-considering it each slot is idempotent and the bond
 // simply persists once formed. A host already tried, someone already following,
@@ -406,13 +407,13 @@ bool hostRollsFollow(const FollowConfig& fc, uint64_t seed, PersonId host,
 // A person picked by several hosts follows the smallest host id, so the outcome
 // does not depend on the order hosts are visited.
 void enrolFollowHosts(
-    WorldState& world, const FollowConfig& fc, const ScheduleConfig& sched,
-    uint64_t seed, bool standing, const FollowPeople& people,
-    std::unordered_set<PersonId>& active_hosts,
+    WorldState& world, const FollowConfig& fc, uint64_t seed, bool standing,
+    const FollowPeople& people, std::unordered_set<PersonId>& active_hosts,
     std::unordered_map<PersonId, PersonId>& follower_host, int current_day,
     std::vector<std::pair<PersonId, PersonId>>* remote_invites,
     std::unordered_map<PersonId, PersonId>* new_follows, bool exchange) {
   const bool net = fc.usesNetwork();
+  const int key_day = standing ? 0 : current_day;
 
   // Bind a local follower to a host, keeping the smaller host id when it is
   // already bound. Returns false when the follower is not on this rank.
@@ -433,20 +434,10 @@ void enrolFollowHosts(
     if (!people.canHost(host.id)) continue;
     active_hosts.insert(host.id);
 
-    int roll_day = 0;
-    if (!standing) {
-      // At least one slot, so an unknown or empty schedule still counts as
-      // started today.
-      const int trip_length =
-          std::max(1, sched.tripLength(host.schedule_hop.hopped_schedule_id));
-      roll_day = ScheduleHop::hopStartDay(current_day,
-                                          static_cast<int16_t>(trip_length),
-                                          host.schedule_hop.temp_slot_progress);
-    }
-    if (!hostRollsFollow(fc, seed, host.id, roll_day)) continue;
+    if (!hostRollsFollow(fc, seed, host.id, key_day)) continue;
 
     if (!net) {
-      std::vector<VenueId> venues = poolVenues(world, fc, seed, host, roll_day);
+      std::vector<VenueId> venues = poolVenues(world, fc, seed, host, key_day);
       if (venues.empty()) continue;
       requests.push_back(host.id);
       requests.push_back(static_cast<int32_t>(venues.size()));

@@ -136,13 +136,11 @@ void broadcastHostLocations(WorldState& world,
 }  // namespace
 
 FollowManager::FollowManager(WorldState& world, const FollowRulesConfig& config,
-                             const ScheduleConfig& schedule, uint64_t seed,
-                             PolicyManager* policies,
+                             uint64_t seed, PolicyManager* policies,
                              RuntimeGroupAllocator* line_allocator,
                              bool split_across_ranks)
     : world_(world),
       rules_(config.rules),
-      schedule_(schedule),
       seed_(seed),
       policies_(policies),
       line_allocator_(line_allocator),
@@ -319,7 +317,7 @@ void FollowManager::processRule(
     const follow_detail::FollowPeople people = follow_detail::buildFollowPeople(
         world_, fc, true, follower_excl, split_across_ranks_);
     follow_detail::enrolFollowHosts(
-        world_, fc, schedule_, seed_, span_standing, people, st.active_hosts,
+        world_, fc, seed_, span_standing, people, st.active_hosts,
         st.follower_host, day, split_across_ranks_ ? &remote_pairs : nullptr,
         fc.log ? &new_follows : nullptr, split_across_ranks_);
 #ifdef USE_MPI

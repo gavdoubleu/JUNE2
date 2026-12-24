@@ -240,7 +240,7 @@ VenueId childVenueUnderClosure(const std::vector<std::string>& venue_types,
   WorldState world = buildTown({40.f, 5.f});
   PolicyManager policies(world);
   addClosurePolicy(policies, world, venue_types, applies_to);
-  FollowSlots slots(world, {criteriaRule(10, 18)}, {}, &policies);
+  FollowSlots slots(world, {criteriaRule(10, 18)}, &policies);
   slots.setOwnPlace(0, host_venue, kLeisure);
   slots.setOwnPlace(1, kGrocery, kLeisure);
   slots.run(5.0);
@@ -317,7 +317,7 @@ TEST_CASE("the mirror gate pins nobody at the host's venue") {
   constexpr int16_t kReturnSchedule = 1;
   child.schedule_hop = ScheduleHop::begin(kHoppedSchedule, kReturnSchedule);
 
-  FollowSlots slots(world, {criteriaRule(10, 18)}, {}, &policies);
+  FollowSlots slots(world, {criteriaRule(10, 18)}, &policies);
   slots.setOwnPlace(0, kPub, kLeisure);
   slots.setOwnPlace(1, kGrocery, kLeisure);
   // Bound, so it is the policy that keeps them where they were.
@@ -392,7 +392,7 @@ TEST_CASE("a follower takes over their host's whole journey") {
   }
   addPartialPresenceLegs(lines.world, kCommute, legs);
   RuntimeGroupAllocator allocator(lines.world, lines.config);
-  FollowSlots slots(lines.world, {lines.rule()}, {}, nullptr, &allocator);
+  FollowSlots slots(lines.world, {lines.rule()}, nullptr, &allocator);
   slots.setOwnPlace(0, lines.train, kCommute);
   slots.setOwnPlace(1, lines.second_train, kCommute);
   for (PersonId other = 3; other <= 8; ++other)
@@ -432,7 +432,7 @@ TEST_CASE("one excepted leg keeps the follower off the whole journey") {
   RuntimeGroupAllocator allocator(lines.world, lines.config);
   FollowConfig rule = lines.rule();
   rule.venue_exception_type_ids = {lines.bus_type};
-  FollowSlots slots(lines.world, {rule}, {}, nullptr, &allocator);
+  FollowSlots slots(lines.world, {rule}, nullptr, &allocator);
   slots.setOwnPlace(0, lines.train, kCommute);
   slots.setOwnPlace(1, lines.second_train, kCommute);
   const FollowSlotResult result = slots.run(0.25);
@@ -452,7 +452,7 @@ TEST_CASE("a follower on a line is never moved to a host who is not on one") {
   addPartialPresenceLegs(lines.world, kCommute,
                          {{1, lines.second_train, 0.f, 50.f}});
   RuntimeGroupAllocator allocator(lines.world, lines.config);
-  FollowSlots slots(lines.world, {lines.rule()}, {}, nullptr, &allocator);
+  FollowSlots slots(lines.world, {lines.rule()}, nullptr, &allocator);
   slots.setOwnPlace(0, elsewhere, kResidence);
   slots.setOwnPlace(1, lines.second_train, kCommute);
   const FollowSlotResult result = slots.run(0.25);

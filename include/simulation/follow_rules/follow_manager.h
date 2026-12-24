@@ -17,7 +17,6 @@ namespace june {
 class PolicyManager;
 class RuntimeGroupAllocator;
 class WorldState;
-struct ScheduleConfig;
 
 namespace follow_detail {
 struct HostSlot;
@@ -61,9 +60,8 @@ class FollowManager {
   // may be null: no policy then keeps a follower back, and nobody rides a line.
   // split_across_ranks says whether other ranks hold part of the world.
   FollowManager(WorldState& world, const FollowRulesConfig& config,
-                const ScheduleConfig& schedule, uint64_t seed,
-                PolicyManager* policies, RuntimeGroupAllocator* line_allocator,
-                bool split_across_ranks);
+                uint64_t seed, PolicyManager* policies,
+                RuntimeGroupAllocator* line_allocator, bool split_across_ranks);
 
   // Forms and drops this slot's bonds, then moves every follower to where the
   // end of their chain is, and onto their line if they are riding one. Call it
@@ -120,7 +118,6 @@ class FollowManager {
 
   WorldState& world_;
   const std::vector<FollowConfig>& rules_;
-  const ScheduleConfig& schedule_;
   const uint64_t seed_;
   PolicyManager* const policies_;
   RuntimeGroupAllocator* const line_allocator_;

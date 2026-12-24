@@ -181,6 +181,9 @@ inline FollowConfig networkRule(WorldState& world, double max_follower_age) {
 
 // ---- Slots ----
 
+// The seed every FollowSlots runs under.
+inline constexpr uint64_t kFollowSeed = 1;
+
 // Runs whole slots of a set of follow rules through FollowManager, on one rank.
 // Everyone has a place of their own, by default the first venue they are
 // assigned to, and is put back there before each slot, as the activity step
@@ -188,17 +191,15 @@ inline FollowConfig networkRule(WorldState& world, double max_follower_age) {
 // must outlive this.
 class FollowSlots {
  public:
-  // Trips run on schedule type 0 of schedule. Without one a trip counts as one
-  // slot long. A line allocator has its groups dealt afresh each slot, before
+  // A line allocator has its groups dealt afresh each slot, before
   // anyone follows. policies and line_allocator must outlive this too.
   FollowSlots(WorldState& world, std::vector<FollowConfig> rules,
-              ScheduleConfig schedule = {}, PolicyManager* policies = nullptr,
+              PolicyManager* policies = nullptr,
               RuntimeGroupAllocator* line_allocator = nullptr)
       : world_(world),
         follows_(resolved(world, std::move(rules))),
-        schedule_(std::move(schedule)),
         line_allocator_(line_allocator),
-        manager(world, follows_, schedule_, /*seed=*/1, policies,
+        manager(world, follows_, kFollowSeed, policies,
                 line_allocator, /*split_across_ranks=*/false) {
     for (const Person& person : world.people) {
       PersonLocation& own = own_locations_.emplace_back();
@@ -269,7 +270,6 @@ class FollowSlots {
 
   WorldState& world_;
   const FollowRulesConfig follows_;
-  const ScheduleConfig schedule_;
   RuntimeGroupAllocator* const line_allocator_;
   std::vector<PersonLocation> own_locations_;  // in world.people order
   std::vector<PersonLocation> locations_;
