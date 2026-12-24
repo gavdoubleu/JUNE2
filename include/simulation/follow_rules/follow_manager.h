@@ -77,8 +77,10 @@ class FollowManager {
   std::vector<FollowRuleSnapshot> snapshot() const;
 
   // Replaces all state with the snapshots, matched to rules by name. A rule
-  // with no snapshot starts with no bonds.
-  void restore(const std::vector<FollowRuleSnapshot>& snapshots);
+  // with no snapshot starts with no bonds. Returns the names of snapshots that
+  // match no stochastic rule, whose bonds are dropped.
+  std::vector<std::string> restore(
+      const std::vector<FollowRuleSnapshot>& snapshots);
 
  private:
   // One rule's binding state. follower_host maps a follower to the host it

@@ -161,18 +161,24 @@ std::vector<FollowRuleSnapshot> FollowManager::snapshot() const {
   return snapshots;
 }
 
-void FollowManager::restore(const std::vector<FollowRuleSnapshot>& snapshots) {
+std::vector<std::string> FollowManager::restore(
+    const std::vector<FollowRuleSnapshot>& snapshots) {
   state_.assign(rules_.size(), RuleState{});
+  std::vector<std::string> unmatched;
   for (const FollowRuleSnapshot& saved : snapshots) {
+    bool matched = false;
     for (size_t ri = 0; ri < rules_.size(); ++ri) {
       if (rules_[ri].name != saved.rule_name || rules_[ri].usesCriteria())
         continue;
+      matched = true;
       for (const auto& [follower, host] : saved.bonds)
         state_[ri].follower_host[follower] = host;
       state_[ri].active_hosts.insert(saved.tried_hosts.begin(),
                                      saved.tried_hosts.end());
     }
+    if (!matched) unmatched.push_back(saved.rule_name);
   }
+  return unmatched;
 }
 
 FollowSlotResult FollowManager::placeFollowers(

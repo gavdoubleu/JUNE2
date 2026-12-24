@@ -6,6 +6,7 @@
 #include <H5Cpp.h>
 #include <yaml-cpp/yaml.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
@@ -102,15 +103,21 @@ void overlayShardManagerState(
   }
 
   // Follows: keep a relationship if THIS rank owns the follower, and a
-  // tried-host if it owns the host. Each stochastic rule has its own named
-  // subgroup; a criteria rule wrote none and rebuilds itself, and a rule added
-  // since the checkpoint has nothing to restore. So a rule with no subgroup is
-  // skipped, and a subgroup that is present must be complete. A run with no
-  // follow rule writes no group at all.
+  // tried-host if it owns the host. Each rule saved has its own named subgroup,
+  // which must be complete. All are read, whatever rules the config has now, so
+  // that FollowManager can say which it has no place for. A run with no follow
+  // rule writes no group at all.
   if (H5Lexists(f.getId(), "/follow", H5P_DEFAULT) > 0) {
-    for (FollowRuleSnapshot& rule : follows) {
-      const std::string g = "/follow/" + rule.rule_name;
-      if (H5Lexists(f.getId(), g.c_str(), H5P_DEFAULT) <= 0) continue;
+    H5::Group saved_rules = f.openGroup("/follow");
+    for (hsize_t gi = 0; gi < saved_rules.getNumObjs(); ++gi) {
+      const std::string name = saved_rules.getObjnameByIdx(gi);
+      auto found = std::find_if(
+          follows.begin(), follows.end(),
+          [&](const FollowRuleSnapshot& r) { return r.rule_name == name; });
+      if (found == follows.end())
+        found = follows.insert(follows.end(), {name, {}, {}});
+      FollowRuleSnapshot& rule = *found;
+      const std::string g = "/follow/" + name;
       auto ff = readVec<int32_t>(f, g + "/follower_id", I32);
       auto fh = readVec<int32_t>(f, g + "/host_id", I32);
       for (size_t i = 0; i < ff.size(); ++i)
@@ -721,10 +728,8 @@ void Simulator::restoreFromCheckpoint(const std::string& checkpoint_dir) {
   policy_manager_->rebuildResponseLevels();
 
   // frozen_states_ + lpt + follows are per-rank: accumulated from the shards.
-  // Follows accumulate one entry per rule, matched to its shard by name.
+  // Follows accumulate one entry per rule saved.
   std::vector<FollowRuleSnapshot> follows;
-  for (const auto& rule : config_.follows.rules)
-    follows.push_back({rule.name, {}, {}});
   std::unordered_map<PersonId, double> lpt_map;
   std::unordered_map<PersonId, FrozenPersonState> frozen_accum;
 
@@ -764,7 +769,15 @@ void Simulator::restoreFromCheckpoint(const std::string& checkpoint_dir) {
   policy_manager_->setFrozenStates(frozen_accum);
   for (PersonId person_id : released_freezes)
     policy_manager_->releaseAnyFreeze(*world_.getPerson(person_id));
-  follow_manager_->restore(follows);
+  // Every rank reads every shard, so all find the same names
+  const std::vector<std::string> dropped_rules =
+      follow_manager_->restore(follows);
+  if (getRank() == 0)
+    for (const std::string& name : dropped_rules)
+      std::cerr << "WARNING: the checkpoint holds follow bonds for rule '"
+                << name
+                << "', but the config has no stochastic follow rule of that "
+                   "name. They are dropped.\n";
 
   // ---- rebuild derived caches; set resume point ----
   if (epidemiology_) epidemiology_->restoreAfterCheckpoint(lpt_map);

@@ -1255,3 +1255,27 @@ TEST_CASE("a slot moves a follower to the venue their host is at") {
   CHECK(manager.placeFollowers(0.5, locations).new_follows.empty());
   CHECK(locations[1].venue_id == 0);
 }
+
+TEST_CASE("restoring reports saved rules that the config no longer has") {
+  WorldState world = buildHouseholds({{40.f, 30.f}, {50.f}});
+  FollowRulesConfig follows;
+  follows.rules = {criteriaRule(10, 18), criteriaRule(200, 18)};
+  follows.rules[0].name = "derived";
+  follows.rules[1].name = "rolled";
+  follows.rules[1].establishment = FollowConfig::Establishment::Stochastic;
+  const ScheduleConfig schedule;
+  FollowManager manager(world, follows, schedule, 1, nullptr, nullptr, false);
+
+  // "derived" is in the config, but works its bonds out and restores none.
+  const std::vector<std::string> dropped =
+      manager.restore({{"gone", {{1, 0}}, {0}},
+                       {"rolled", {{1, 0}}, {0}},
+                       {"derived", {}, {}}});
+  CHECK(dropped == std::vector<std::string>{"gone", "derived"});
+
+  const std::vector<FollowRuleSnapshot> kept = manager.snapshot();
+  REQUIRE(kept.size() == 1);
+  CHECK(kept[0].rule_name == "rolled");
+  CHECK(kept[0].bonds == std::vector<std::pair<PersonId, PersonId>>{{1, 0}});
+  CHECK(kept[0].tried_hosts == std::vector<PersonId>{0});
+}
