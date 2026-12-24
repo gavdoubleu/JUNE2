@@ -1,0 +1,102 @@
+# Test-only: five follow rules that between them reach every follow path: chains,
+# followers on another rank than their host, trips, and followers on a line.
+#
+# The first rule to bind a person keeps them, so each rule takes a different age
+# band of followers. Without that the friendship standing rule would take nearly
+# everyone on the first slot and leave the trip rules nothing. Anyone aged 18 or
+# over may host under every rule, so a host is often a follower as well.
+coordinated_encounters:
+  enabled: true
+
+  follows:
+    # Under 10s: household, criteria, standing. As in config_2021.
+    - name: kids_with_a_parent
+      enabled: true
+      pool: {venue_types: [household]}
+      establishment: criteria
+      span: standing
+      eligibility:
+        - {property: age, operator: "<", value: 10}
+      host_eligibility:
+        - {property: age, operator: ">=", value: 18}
+      activity_exceptions: [primary_activity, commute]
+      venue_exceptions: [gym]
+      follower_activity_exceptions: [primary_activity]
+      log: true
+
+    # 18 to 39: network, stochastic, standing. Followers here also host here and
+    # under the other rules, which makes the chains, and friends live on other
+    # ranks. No exceptions, so a follower boards the line their host commutes on.
+    - name: friends_standing
+      enabled: true
+      pool: {network: friendships}
+      establishment: stochastic
+      probability: 0.3
+      span: standing
+      eligibility:
+        - {property: age, operator: ">=", value: 18}
+        - {property: age, operator: "<", value: 40}
+      host_eligibility:
+        - {property: age, operator: ">=", value: 18}
+      log: true
+
+    # 40 and over: household, stochastic, hop.
+    - name: partner_joins_trip
+      enabled: true
+      pool: {venue_types: [household]}
+      establishment: stochastic
+      probability: 0.3
+      span: hop
+      eligibility:
+        - {property: age, operator: ">=", value: 40}
+      host_eligibility:
+        - {property: age, operator: ">=", value: 18}
+      follower_activity_exceptions: [primary_activity]
+      log: true
+
+    # 40 and over, if the rule above left them free: network, stochastic, hop,
+    # with a cap. encounter_type tags the followers' infections.
+    - name: friends_on_trips
+      enabled: true
+      pool: {network: friendships}
+      establishment: stochastic
+      probability: 0.2
+      max_followers: 2
+      span: hop
+      eligibility:
+        - {property: age, operator: ">=", value: 40}
+      host_eligibility:
+        - {property: age, operator: ">=", value: 18}
+      encounter_type: social_encounters
+      log: true
+
+    # 10 to 17: household, criteria, hop.
+    - name: teens_on_family_trips
+      enabled: true
+      pool: {venue_types: [household]}
+      establishment: criteria
+      span: hop
+      eligibility:
+        - {property: age, operator: ">=", value: 10}
+        - {property: age, operator: "<", value: 18}
+      host_eligibility:
+        - {property: age, operator: ">=", value: 18}
+      follower_activity_exceptions: [primary_activity]
+      log: true
+
+  encounters:
+    - name: "social_encounters"
+      priority: 10
+      enabled: true
+      network: "friendships"
+      trigger_slots: ["leisure"]
+      allowed_venues: ["pub", "cinema"]
+      daily_max_distribution:
+        type: poisson
+        mean: 1.5
+      proposal_probability: 0.05
+      invite_distribution:
+        type: binomial
+        p: 0.3
+      acceptance_probability: 0.8
+      is_virtual: false

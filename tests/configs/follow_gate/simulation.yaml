@@ -1,0 +1,40 @@
+# Test-only: one week of config_2021 with trips and five follow rules, for checking
+# that follow rule changes leave the event tables alone. Runs on world_2021, whose
+# bus and train lines carry the riders followers can join.
+time:
+    start_date : "2020-02-01"   # a Saturday
+    end_date : "2020-02-08"
+
+config_paths:
+  disease_file: "configs/config_2021/disease.yaml"
+  contact_matrices_file: "configs/config_2021/contact_matrices.yaml"
+  schedules_file: "tests/configs/follow_gate/schedules.yaml"
+  vaccines_file: "configs/config_2021/vaccines.yaml"
+  activity_preferences_file: "configs/config_2021/activity_preferences.yaml"
+  coordinated_encounters_file: "tests/configs/follow_gate/coordinated_encounters.yaml"
+  performance_file: "configs/config_2021/performance.yaml"
+  parallel_file: "configs/config_2021/parallel.yaml"
+  policies_file: "configs/config_2021/policies.yaml"
+  case_response_file: "tests/configs/follow_gate/case_response.yaml"
+  infection_seeds_file: "tests/configs/follow_gate/infection_seeds.yaml"
+
+random_seed: 12345
+
+output:
+    stats_interval_days: 1
+    flush_interval_days: 7
+    max_event_buffer_size: 100000
+    save_coordinated_encounters: true
+
+partial_presence:
+    enabled_venue_types:
+        train_line: { target_group_size: 100 }
+        bus_line:   { target_group_size: 50 }
+
+# Wednesday: trips begun that evening are under way when it is written.
+checkpoint:
+    enabled: true
+    output_dir: checkpoints/
+    every_n_days: null
+    on_dates: ["2020-02-05"]
+    keep_last: 3

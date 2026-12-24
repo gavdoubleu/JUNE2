@@ -1,0 +1,27 @@
+# Test-only: reads the Contact window, so that the followers recorded as attending
+# an encounter change who is treated and show up in the event tables.
+drugs:
+    antiviral:
+        regimens:
+            post_exposure:
+                days_to_onset: 1
+                days_to_effective: 1
+                days_to_waning: 10
+                days_to_finished: 10
+                infection_efficacy:
+                    covid19: 0.6
+                infectiousness_efficacy: 0.5
+
+contact_categories:
+    social_contacts:
+        links:
+            - {coordinated_encounters: [social_encounters], lookback_days: 5}
+
+responses:
+    offer_social_contacts:
+        when: {enters: [mild]}
+        subjects:
+            contacts: social_contacts
+        action: {give_drug: {drug: antiviral, regimen: post_exposure}}
+        priority: 1
+        cooldown_days: 14
