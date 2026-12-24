@@ -203,6 +203,7 @@ set(JUNE_CORE_SOURCES
     src/simulation/simulator_checkpoint.cpp
     src/simulation/simulator_encounters.cpp
     src/simulation/follow_rules/bindings.cpp
+    src/simulation/follow_rules/follow_manager.cpp
     src/simulation/simulator_follows.cpp
     src/simulation/simulator_reporting.cpp
     src/simulation/simulator_restore.cpp

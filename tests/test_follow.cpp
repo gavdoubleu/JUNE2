@@ -19,6 +19,7 @@
 #include "loaders/config_loader.h"
 #include "policy_test_helpers.h"
 #include "simulation/follow_rules/bindings.h"
+#include "simulation/follow_rules/follow_manager.h"
 #include "test_utils.h"
 #include "transmission_fixtures.h"
 
@@ -78,10 +79,8 @@ TEST_CASE("a one-rule follows list parses its fields") {
       "      probability: 0.5\n");
   REQUIRE(cfg.rules.size() == 1);
   CHECK(cfg.rules[0].enabled);
-  CHECK(cfg.rules[0].pool.venue_types ==
-        std::vector<std::string>{"household"});
-  CHECK(cfg.rules[0].establishment ==
-        FollowConfig::Establishment::Stochastic);
+  CHECK(cfg.rules[0].pool.venue_types == std::vector<std::string>{"household"});
+  CHECK(cfg.rules[0].establishment == FollowConfig::Establishment::Stochastic);
   CHECK(cfg.rules[0].probability == doctest::Approx(0.5));
   // An un-named rule takes its list position as its name.
   CHECK(cfg.rules[0].name == "0");
@@ -903,7 +902,8 @@ static void loadWithInviteDistribution(const std::string& distribution) {
   config.resolve(world, matrices, ScheduleConfig{});
 }
 
-TEST_CASE("invite distribution parameters are checked when encounters resolve") {
+TEST_CASE(
+    "invite distribution parameters are checked when encounters resolve") {
   CHECK_NOTHROW(loadWithInviteDistribution("{type: poisson, mean: 1.5}"));
   CHECK_NOTHROW(loadWithInviteDistribution("{type: binomial, p: 1.0}"));
   CHECK_NOTHROW(loadWithInviteDistribution("{type: fixed, count: 0}"));
@@ -1209,4 +1209,49 @@ TEST_CASE("a cap limits a network host to its lowest-hash followers") {
   rebuildCriteriaBindings(world, fc, 5, fh, hosts);
   CHECK(fh.size() == 2);
   for (const auto& [f, h] : fh) CHECK(h == 0);
+}
+
+// ===========================================================================
+// Whole slots, through FollowManager
+// ===========================================================================
+
+TEST_CASE("a slot moves a follower to the venue their host is at") {
+  // An adult (0) and child (1) live at venue 0, another adult (2) at venue 1.
+  WorldState world = buildHouseholds({{40.f, 5.f}, {50.f}});
+  FollowRulesConfig follows;
+  follows.rules = {criteriaRule(10, 18)};
+  follows.rules[0].log = true;
+  resolveCriteria(world, follows.rules[0]);
+  const ScheduleConfig schedule;
+  FollowManager manager(world, follows, schedule, 1, nullptr, nullptr, false);
+
+  // The first adult visits the second; the child would have stayed at home.
+  std::vector<PersonLocation> locations(3);
+  for (PersonId p = 0; p < 3; ++p) {
+    locations[p].person_id = p;
+    locations[p].subset_index = 0;
+    locations[p].activity_index = 0;
+  }
+  locations[0].venue_id = 1;
+  locations[1].venue_id = 0;
+  locations[2].venue_id = 1;
+  const FollowSlotResult result = manager.placeFollowers(0.25, locations);
+
+  CHECK(locations[0].venue_id == 1);
+  CHECK(locations[1].venue_id == 1);
+  CHECK(locations[2].venue_id == 1);
+  REQUIRE(result.new_follows.size() == 1);
+  CHECK(result.new_follows[0].rule_id == 0);
+  CHECK(result.new_follows[0].follower == 1);
+  CHECK(result.new_follows[0].host == 0);
+  REQUIRE(result.placements.size() == 1);
+  CHECK(result.placements[0].follower == 1);
+  CHECK(result.placements[0].root == 0);
+  CHECK(result.loops_refused == 0);
+
+  // Next slot the adult is home again. The bond is not a new one.
+  locations[0].venue_id = 0;
+  locations[1].venue_id = 1;
+  CHECK(manager.placeFollowers(0.5, locations).new_follows.empty());
+  CHECK(locations[1].venue_id == 0);
 }

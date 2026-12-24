@@ -14,7 +14,7 @@
 
 // Internal helpers of the follow subsystem, exposed here only so the follow
 // unit tests can drive the binding logic directly on a synthetic world. The
-// definitions live in follow_rules/bindings.cpp; nothing outside the simulator
+// definitions live in follow_rules/bindings.cpp; nothing outside FollowManager
 // and its tests should depend on them.
 namespace june {
 namespace follow_detail {

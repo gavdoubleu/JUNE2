@@ -1,6 +1,5 @@
 // Follow binding helpers: who follows whom, and the per-slot exception checks.
-// Declared in simulation/follow_rules/bindings.h; driven by the Simulator::
-// follow methods in simulator_follows.cpp.
+// Declared in simulation/follow_rules/bindings.h; driven by FollowManager.
 #include "simulation/follow_rules/bindings.h"
 
 #include <algorithm>

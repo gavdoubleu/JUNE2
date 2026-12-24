@@ -29,6 +29,7 @@
 #include "simulation/encounters/coordinated_encounter_manager.h"
 #include "simulation/encounters/daily_agenda.h"
 #include "simulation/encounters/eligibility.h"
+#include "simulation/follow_rules/follow_manager.h"
 #include "utils/event_logging/event_logger.h"
 #include "utils/memory_utils.h"
 #include "utils/random.h"
@@ -40,11 +41,6 @@
 #endif
 
 namespace june {
-
-namespace follow_detail {
-struct HostSlot;
-struct RuleSlot;
-}  // namespace follow_detail
 
 #ifndef USE_MPI
 // Forward declaration for when MPI is not available
@@ -120,6 +116,7 @@ class Simulator {
   std::unique_ptr<CoordinatedEncounterManager> coordinated_encounter_manager_;
   // How the negotiation crosses ranks; set with the manager.
   std::unique_ptr<EncounterExchange> encounter_exchange_;
+  std::unique_ptr<FollowManager> follow_manager_;
   // Today's encounters on this rank, split by slot. Built once by
   // negotiateAndLogDailyEncounters; injection only reads it.
   encounters::DailyAgenda encounter_agenda_;
@@ -191,52 +188,18 @@ class Simulator {
 
   // Follow: each slot, every follower is placed at the venue its host resolved
   // to. Runs right after encounter injection so the host's location for the
-  // slot is already settled. A scenario may configure several rules at once;
-  // each keeps its own binding state and they are applied in config order.
+  // slot is already settled. Logs the bonds formed, and keeps the placements
+  // for recordEncounterAttendance.
   void injectFollowsIntoSlot(int time_slot_index);
   // After the follow step: write down who was at each encounter that went
   // ahead, from where people finally are, into the Contact window
   void recordEncounterAttendance();
 
-  // One rule's binding state. follower_host maps a follower to the host it
-  // shadows; active_hosts is the set of hosts currently bound (for a stochastic
-  // trip this is the hosts already enrolled so they do not re-roll each slot;
-  // for a criteria binding it is who a rebuild last picked). follow_day is the
-  // last day the criteria bindings were rebuilt; it starts at -1 so a fresh or
-  // just-restored run rebuilds on its first slot, and it is not saved in a
-  // checkpoint, which is what makes a criteria binding derive itself after a
-  // resume.
-  struct FollowRuntime {
-    std::unordered_map<PersonId, PersonId> follower_host;
-    std::unordered_set<PersonId> active_hosts;
-    int follow_day = -1;
-  };
-  std::vector<FollowRuntime> follow_state_;
   // This slot's encounters that went ahead, in injection order, and the
-  // followers a rule placed, for the Contact window. Empty unless some response
-  // reads the window.
+  // followers a rule placed, for the Contact window. The encounters are empty
+  // unless some response reads the window.
   std::vector<InjectedEncounter> slot_injected_;
   std::vector<FollowerPlacement> follow_placed_;
-
-  // Form one follow rule's bindings for this slot and find where its hosts are.
-  // committed_followers accumulates across rules in config order: everyone an
-  // earlier rule has bound, so this rule yields to them (a follower belongs to
-  // the first rule that binds it; a host may follow too, see mirrorFollowRule).
-  // rule_id is the rule's index in the follows list, and is what
-  // /events/follows records against the follow_rules registry.
-  void processFollowRule(int time_slot_index, int day, uint8_t rule_id,
-                         const FollowConfig& fc, FollowRuntime& st,
-                         follow_detail::RuleSlot& slot,
-                         std::unordered_set<PersonId>& committed_followers);
-
-  // Move one rule's followers onto the end of their chain. parent maps each
-  // follower in a chain to its host. cotravel collects (follower, host) pairs
-  // whose host is on a line, for the allocator to seat once every rule has run.
-  void mirrorFollowRule(
-      const FollowConfig& fc, const FollowRuntime& st,
-      const std::unordered_map<PersonId, follow_detail::HostSlot>& host_loc,
-      const std::unordered_map<PersonId, PersonId>& parent,
-      std::vector<std::pair<PersonId, PersonId>>& cotravel);
 
   // Steps 5 + 6 of simulateTimeSlot: run the epidemiology state update
   // (symptom transitions / recoveries / deaths) and then decay the venue
