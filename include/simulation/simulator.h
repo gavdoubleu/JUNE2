@@ -188,18 +188,16 @@ class Simulator {
 
   // Follow: each slot, every follower is placed at the venue its host resolved
   // to. Runs right after encounter injection so the host's location for the
-  // slot is already settled. Logs the bonds formed, and keeps the placements
-  // for recordEncounterAttendance.
-  void injectFollowsIntoSlot(int time_slot_index);
+  // slot is already settled. Logs the bonds formed, and returns who went
+  // where with whom, for recordEncounterAttendance.
+  std::vector<FollowerPlacement> injectFollowsIntoSlot(int time_slot_index);
   // After the follow step: write down who was at each encounter that went
   // ahead, from where people finally are, into the Contact window
-  void recordEncounterAttendance();
+  void recordEncounterAttendance(std::vector<FollowerPlacement> placed);
 
-  // This slot's encounters that went ahead, in injection order, and the
-  // followers a rule placed, for the Contact window. The encounters are empty
-  // unless some response reads the window.
+  // This slot's encounters that went ahead, in injection order, for the Contact
+  // window. Empty unless some response reads the window.
   std::vector<InjectedEncounter> slot_injected_;
-  std::vector<FollowerPlacement> follow_placed_;
 
   // Steps 5 + 6 of simulateTimeSlot: run the epidemiology state update
   // (symptom transitions / recoveries / deaths) and then decay the venue

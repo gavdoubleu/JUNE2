@@ -292,6 +292,23 @@ void Simulator::exchangeVisitorsAndBuildAugmented(
 }
 #endif
 
+std::vector<FollowerPlacement> Simulator::injectFollowsIntoSlot(
+    int time_slot_index) {
+  FollowSlotResult result =
+      follow_manager_->placeFollowers(current_simulation_time_, locations_);
+  // A follow is a binding, not a negotiated encounter, so it goes to
+  // /events/follows. Grouping on (rule_id, host) recovers a host's travel
+  // party.
+  for (const NewFollow& bond : result.new_follows)
+    event_logger_.logFollow(bond.host, bond.follower, current_simulation_time_,
+                            bond.rule_id, time_slot_index);
+  if (result.loops_refused > 0 && getRank() == 0)
+    std::cout << "[follow] day " << static_cast<int>(current_simulation_time_)
+              << ": refused " << result.loops_refused
+              << " bond(s) that would close a loop\n";
+  return std::move(result.placements);
+}
+
 void Simulator::simulateTimeSlot(const TimeSlot& slot, int time_slot_index,
                                  int day_type_idx, double delta_hours) {
   const int rank = getRank();
@@ -342,8 +359,9 @@ void Simulator::simulateTimeSlot(const TimeSlot& slot, int time_slot_index,
   injectCoordinatedEncountersIntoSlot(time_slot_index);
 
   // Place followers at their host's resolved location for this slot.
-  injectFollowsIntoSlot(time_slot_index);
-  recordEncounterAttendance();
+  std::vector<FollowerPlacement> placed =
+      injectFollowsIntoSlot(time_slot_index);
+  recordEncounterAttendance(std::move(placed));
 
   // A person on a partial-presence venue must have at least one rider leg, and
   // every rider must be placed on a partial-presence venue. A mismatch would
