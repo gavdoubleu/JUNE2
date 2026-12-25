@@ -114,11 +114,15 @@ class FollowManager {
   // host's next trip rolls afresh.
   void releaseEndedTrips(const std::vector<follow_detail::RuleSlot>& slots);
 
-  // Move one rule's followers onto the end of their chain. parent maps each
-  // follower in a chain to its host. cotravel collects (follower, host) pairs
-  // whose host is on a line, for the allocator to seat once every rule has run.
+  // Move one rule's followers onto the end of their chain. Only followers whose
+  // own host is in live_hosts, this rule's for the slot, are moved; host_loc
+  // may hold other rules' hosts too, since a chain can end at one. parent maps
+  // each follower in a chain to its host. cotravel collects (follower, host)
+  // pairs whose host is on a line, for the allocator to seat once every rule
+  // has run.
   void mirrorRule(
       const FollowConfig& fc, const RuleState& st, double current_time,
+      const std::unordered_set<PersonId>& live_hosts,
       const std::unordered_map<PersonId, follow_detail::HostSlot>& host_loc,
       const std::unordered_map<PersonId, PersonId>& parent,
       std::vector<PersonLocation>& locations,

@@ -1,7 +1,8 @@
 // Trips whose host and followers live on different ranks.
 //
-// Host 0 and children 1 to 3 are network partners. Person i lives on rank
-// i % size, so at 2 and at 4 ranks some or all children are away from the host.
+// Host 0 is a network partner of children 1 to 3 and of adult 4. Person i lives
+// on rank i % size, so at 2 and at 4 ranks some or all children are away from
+// the host.
 
 #define DOCTEST_CONFIG_IMPLEMENT
 #include "doctest.h"
@@ -52,7 +53,8 @@ bool isMine(PersonId person) { return person % worldSize() == worldRank(); }
 // This rank's share of the world: every venue, but only its own people.
 WorldState buildShare() {
   WorldState world = buildHouseholds({{40.f, 5.f, 6.f, 7.f}, {30.f}});
-  TestWorldFactory::addNetwork(world, "friends", {{0, 1}, {0, 2}, {0, 3}});
+  TestWorldFactory::addNetwork(world, "friends",
+                               {{0, 1}, {0, 2}, {0, 3}, {0, 4}});
   world.people.erase(
       std::remove_if(world.people.begin(), world.people.end(),
                      [](const Person& person) { return !isMine(person.id); }),
@@ -198,6 +200,34 @@ TEST_CASE("a criteria follower on another rank stays through the last slot") {
 
   CHECK(slots.run(1.5).placements.empty());
   checkChildrenAt(slots, kHome);
+}
+
+TEST_CASE("an off-trip hop host is not followed from another rank") {
+  // Host 0 follows adult 4 and child 1 follows 0, always: a chain. Children 2
+  // and 3 follow 0 only on a trip.
+  WorldState world = buildShare();
+  FollowConfig youngest = networkRule(world, 6);
+  youngest.name = "youngest";
+  FollowConfig older = hopRule(world, FollowConfig::Establishment::Criteria);
+  older.name = "older";
+  FollowConfig adults = networkRule(world, 200);
+  adults.name = "adults";
+  adults.follower = {ageCrit(">=", 35)};
+  adults.host.push_back(ageCrit("<", 35));
+  FollowSlots slots(world, {youngest, older, adults}, nullptr, nullptr,
+                    /*split_across_ranks=*/true);
+  const Bonds off_trip{{kHost, 4}, {1, 4}};
+
+  CHECK(placedRoots(slots.run(1.0)) == mine(off_trip));
+
+  if (isMine(kHost)) slots.startTrip(kHost);
+  CHECK(placedRoots(slots.run(1.25)) ==
+        mine({{kHost, 4}, {1, 4}, {2, 4}, {3, 4}}));
+  checkChildrenAt(slots, kAway);
+
+  if (isMine(kHost)) slots.finishTrip(kHost);
+  slots.run(1.5);
+  CHECK(placedRoots(slots.run(1.75)) == mine(off_trip));
 }
 
 #else

@@ -258,7 +258,7 @@ FollowSlotResult FollowManager::placeFollowers(
   std::vector<std::pair<PersonId, PersonId>> cotravel;
   for (size_t ri = 0; ri < rules_.size(); ++ri) {
     if (!rules_[ri].enabled) continue;
-    mirrorRule(rules_[ri], state_[ri], current_time,
+    mirrorRule(rules_[ri], state_[ri], current_time, slots[ri].active_now,
                chain.empty() ? slots[ri].host_loc : all_hosts.host_loc, parent,
                locations, cotravel, result.placements);
   }
@@ -443,12 +443,16 @@ void FollowManager::processRule(
 // own exceptions still decide whether this follower moves.
 void FollowManager::mirrorRule(
     const FollowConfig& fc, const RuleState& st, double current_time,
+    const std::unordered_set<PersonId>& live_hosts,
     const std::unordered_map<PersonId, follow_detail::HostSlot>& host_loc,
     const std::unordered_map<PersonId, PersonId>& parent,
     std::vector<PersonLocation>& locations,
     std::vector<std::pair<PersonId, PersonId>>& cotravel,
     std::vector<FollowerPlacement>& placements) const {
   for (const auto& [follower, direct_host] : st.follower_host) {
+    // A criteria bond outlives its host's trip or death, so the host may not
+    // count this slot, even if another rule still has them in host_loc.
+    if (!live_hosts.count(direct_host)) continue;
     const PersonId host = follow_detail::followRoot(parent, direct_host);
     auto fi = world_.person_index.find(follower);
     if (fi == world_.person_index.end() || world_.people[fi->second].is_dead)

@@ -373,6 +373,42 @@ TEST_CASE("a criteria hop host is followed only while on a trip") {
   CHECK(placedRoots(again) == Bonds{{1, 0}});
 }
 
+TEST_CASE(
+    "a hop host off their trip is not followed, whatever other rules do") {
+  // Kids follow their parent always, teens only on the parent's trips. Parent 4
+  // follows 3, so there is a chain, which kid 5 is part of. Parent 0 is in
+  // none.
+  WorldState world = buildHouseholds(
+      {{45.f, 12.f, 5.f}, {70.f, 30.f, 5.f, 12.f}, {30.f}, {30.f}});
+  const FollowConfig kids = ageBandRule("kids", {0, 10}, {18, 60});
+  FollowConfig teens = ageBandRule("teens", {10, 18}, {18, 60});
+  teens.span = FollowConfig::Span::Hop;
+  const FollowConfig parents = ageBandRule("parents", {18, 40}, {60, 200});
+  FollowSlots slots(world, {kids, teens, parents});
+  slots.setOwnPlace(0, 2);
+  slots.setOwnPlace(3, 3);
+  const Bonds without_teens{{2, 0}, {4, 3}, {5, 3}};
+
+  CHECK(placedRoots(slots.run(0.25)) == without_teens);
+  CHECK(slots.venueOf(1) == 0);
+  CHECK(slots.venueOf(6) == 1);
+
+  // On a trip they are followed, to the end of a chain made by another rule.
+  slots.startTrip(0);
+  slots.startTrip(4);
+  CHECK(placedRoots(slots.run(0.5)) ==
+        Bonds{{1, 0}, {2, 0}, {4, 3}, {5, 3}, {6, 3}});
+  CHECK(slots.venueOf(1) == 2);
+  CHECK(slots.venueOf(6) == 3);
+
+  slots.finishTrip(0);
+  slots.finishTrip(4);
+  slots.run(0.625);
+  CHECK(placedRoots(slots.run(0.75)) == without_teens);
+  CHECK(slots.venueOf(1) == 0);
+  CHECK(slots.venueOf(6) == 1);
+}
+
 // ===========================================================================
 // Saving and restoring
 // ===========================================================================
