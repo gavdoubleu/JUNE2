@@ -294,8 +294,8 @@ void Simulator::exchangeVisitorsAndBuildAugmented(
 
 std::vector<FollowerPlacement> Simulator::injectFollowsIntoSlot(
     int time_slot_index) {
-  FollowSlotResult result =
-      follow_manager_->placeFollowers(current_simulation_time_, locations_);
+  FollowSlotResult result = follow_manager_->placeFollowers(
+      current_simulation_time_, locations_, activity_manager_.tripsEnded());
   // A follow is a binding, not a negotiated encounter, so it goes to
   // /events/follows. Grouping on (rule_id, host) recovers a host's travel
   // party.

@@ -39,7 +39,8 @@ void applyFollowInvites(
     const FollowConfig& fc, WorldState& world,
     std::unordered_map<PersonId, PersonId>& follower_host,
     std::unordered_map<PersonId, PersonId>* new_follows,
-    const std::unordered_set<PersonId>& follower_excl) {
+    const std::unordered_set<PersonId>& follower_excl,
+    const std::unordered_set<PersonId>& trips_ended) {
   std::vector<int32_t> local;
   local.reserve(invites.size() * 2);
   for (const auto& [f, h] : invites) {
@@ -55,7 +56,7 @@ void applyFollowInvites(
     auto mi = world.person_index.find(f);
     if (mi == world.person_index.end()) continue;  // not local to this rank
     const Person& fp = world.people[mi->second];
-    if (fp.is_dead || fp.schedule_hop.isActive()) continue;
+    if (fp.is_dead || follow_detail::onTripThisSlot(fp, trips_ended)) continue;
     if (!filtering::matchesCriteria(fp, &world, fc.follower)) continue;
     follower_host[f] = h;
     if (new_follows) (*new_follows)[f] = h;
@@ -83,23 +84,22 @@ void activateRemoteCriteriaHosts(
 }
 
 // Broadcast the hosts that are active this slot so remote followers can mirror.
-// The caller passes active_now already holding this rank's active hosts; each
-// is sent with its location and the received remote hosts are added back into
-// active_now (and, where they have a venue, host_loc). The host's activity
-// travels too so the activity exception works cross-rank. Sending only the
-// slot-active hosts (not every enrolled host) keeps an off-hop host from being
-// mirrored on a hop span.
+// The caller passes a slot already holding this rank's active hosts; each is
+// sent with its location and whether its trip ended, and the received remote
+// hosts are added back into the slot (into host_loc only where they have a
+// venue). The host's activity travels too so the activity exception works
+// cross-rank. Sending only the slot-active hosts (not every enrolled host)
+// keeps an off-hop host from being mirrored on a hop span.
 //
 // Ints per host on the wire. Shared by the packer, the bounds guard and the
 // unpack stride so the two halves cannot drift.
-constexpr size_t kHostLocationInts = 5;
+constexpr size_t kHostLocationInts = 6;
 
 void broadcastHostLocations(WorldState& world,
                             const std::vector<PersonLocation>& locations,
-                            std::unordered_map<PersonId, HostSlot>& host_loc,
-                            std::unordered_set<PersonId>& active_now) {
+                            follow_detail::RuleSlot& slot) {
   std::vector<int32_t> local;
-  for (PersonId h : active_now) {
+  for (PersonId h : slot.active_now) {
     auto hi = world.person_index.find(h);
     if (hi == world.person_index.end()) continue;
     const PersonLocation& hl = locations[hi->second];
@@ -108,6 +108,7 @@ void broadcastHostLocations(WorldState& world,
     local.push_back(hl.subset_index);
     local.push_back(hl.activity_index);
     local.push_back(world.getVenueTypeId(hl.venue_id));
+    local.push_back(slot.trip_ended.count(h) ? 1 : 0);
   }
   std::vector<int32_t> all = mpi_utils::allgathervInt32(local);
   for (size_t i = 0; i + kHostLocationInts <= all.size();
@@ -117,7 +118,11 @@ void broadcastHostLocations(WorldState& world,
     SubsetIndex s = all[i + 2];
     int16_t act = static_cast<int16_t>(all[i + 3]);
     uint8_t venue_type = static_cast<uint8_t>(all[i + 4]);
-    active_now.insert(h);
+    const bool ended_trip = all[i + 5] != 0;
+    slot.active_now.insert(h);
+    // Before the venue check: a trip can end on a slot with no venue, and its
+    // remote followers must still be released.
+    if (ended_trip) slot.trip_ended.insert(h);
     if (v < 0) continue;
     // The sender typed this venue against its own all-venue type map, and the
     // v < 0 check above has already excluded venue-less hosts, so an unknown
@@ -128,7 +133,7 @@ void broadcastHostLocations(WorldState& world,
           "follow: host " + std::to_string(h) +
           " was broadcast with an unresolvable venue type for venue " +
           std::to_string(v));
-    host_loc[h] = {v, s, act, venue_type};
+    slot.host_loc[h] = {v, s, act, venue_type};
   }
 }
 #endif  // USE_MPI
@@ -180,10 +185,13 @@ std::vector<std::string> FollowManager::restore(
 }
 
 FollowSlotResult FollowManager::placeFollowers(
-    double current_time, std::vector<PersonLocation>& locations) {
+    double current_time, std::vector<PersonLocation>& locations,
+    const std::vector<PersonId>& trips_ended) {
   FollowSlotResult result;
   if (rules_.empty()) return result;
   const int day = static_cast<int>(current_time);
+  const std::unordered_set<PersonId> ended(trips_ended.begin(),
+                                           trips_ended.end());
 
   // The rules run in config order, carrying forward everyone an earlier rule
   // has bound as a follower. A later rule yields to them, so a follower belongs
@@ -194,7 +202,7 @@ FollowSlotResult FollowManager::placeFollowers(
   std::vector<follow_detail::RuleSlot> slots(rules_.size());
   for (size_t ri = 0; ri < rules_.size(); ++ri) {
     if (!rules_[ri].enabled) continue;
-    processRule(day, static_cast<uint8_t>(ri), locations, slots[ri],
+    processRule(day, static_cast<uint8_t>(ri), locations, ended, slots[ri],
                 committed_followers, result.new_follows);
   }
 
@@ -225,7 +233,7 @@ FollowSlotResult FollowManager::placeFollowers(
     chain.push_back({all[i], all[i + 1], all[i + 2]});
 
   std::unordered_map<PersonId, PersonId> parent;
-  std::unordered_map<PersonId, follow_detail::HostSlot> all_loc;
+  follow_detail::RuleSlot all_hosts;  // every rule's, when there are chains
   if (!chain.empty()) {
     std::vector<follow_detail::FollowEdge> refused;
     parent = follow_detail::flattenFollowEdges(chain, refused);
@@ -234,14 +242,13 @@ FollowSlotResult FollowManager::placeFollowers(
     result.loops_refused = refused.size();
     // A chain's root can be on another rank and in no rule's broadcast, so
     // share every rule's hosts once, before anyone moves.
-    std::unordered_set<PersonId> active;
     for (const auto& s : slots) {
-      all_loc.insert(s.host_loc.begin(), s.host_loc.end());
-      active.insert(s.active_now.begin(), s.active_now.end());
+      all_hosts.host_loc.insert(s.host_loc.begin(), s.host_loc.end());
+      all_hosts.active_now.insert(s.active_now.begin(), s.active_now.end());
     }
 #ifdef USE_MPI
     if (split_across_ranks_)
-      broadcastHostLocations(world_, locations, all_loc, active);
+      broadcastHostLocations(world_, locations, all_hosts);
 #endif
   }
 
@@ -252,15 +259,38 @@ FollowSlotResult FollowManager::placeFollowers(
   for (size_t ri = 0; ri < rules_.size(); ++ri) {
     if (!rules_[ri].enabled) continue;
     mirrorRule(rules_[ri], state_[ri], current_time,
-               chain.empty() ? slots[ri].host_loc : all_loc, parent, locations,
-               cotravel, result.placements);
+               chain.empty() ? slots[ri].host_loc : all_hosts.host_loc, parent,
+               locations, cotravel, result.placements);
   }
   if (line_allocator_) line_allocator_->attachFollowers(cotravel);
+  releaseEndedTrips(slots);
   return result;
+}
+
+void FollowManager::releaseEndedTrips(
+    const std::vector<follow_detail::RuleSlot>& slots) {
+  for (size_t ri = 0; ri < rules_.size(); ++ri) {
+    // A standing bond has no trip to end, and a criteria bond lasts until the
+    // daily rebuild.
+    if (rules_[ri].usesCriteria() ||
+        rules_[ri].span == FollowConfig::Span::Standing)
+      continue;
+    const std::unordered_set<PersonId>& trip_ended = slots[ri].trip_ended;
+    if (trip_ended.empty()) continue;
+    RuleState& st = state_[ri];
+    for (PersonId host : trip_ended) st.active_hosts.erase(host);
+    for (auto it = st.follower_host.begin(); it != st.follower_host.end();) {
+      if (trip_ended.count(it->second))
+        it = st.follower_host.erase(it);
+      else
+        ++it;
+    }
+  }
 }
 
 void FollowManager::processRule(
     int day, uint8_t rule_id, const std::vector<PersonLocation>& locations,
+    const std::unordered_set<PersonId>& trips_ended,
     follow_detail::RuleSlot& slot,
     std::unordered_set<PersonId>& committed_followers,
     std::vector<NewFollow>& new_follows_out) {
@@ -303,7 +333,7 @@ void FollowManager::processRule(
       st.follow_day = day;
       const follow_detail::FollowPeople people =
           follow_detail::buildFollowPeople(world_, fc, false, follower_excl,
-                                           split_across_ranks_);
+                                           trips_ended, split_across_ranks_);
       follow_detail::rebuildCriteriaBindings(
           world_, fc, seed_, people, st.follower_host, st.active_hosts,
           split_across_ranks_ ? &remote_pairs : nullptr,
@@ -315,15 +345,16 @@ void FollowManager::processRule(
     }
   } else {
     const follow_detail::FollowPeople people = follow_detail::buildFollowPeople(
-        world_, fc, true, follower_excl, split_across_ranks_);
+        world_, fc, true, follower_excl, trips_ended, split_across_ranks_);
     follow_detail::enrolFollowHosts(
-        world_, fc, seed_, span_standing, people, st.active_hosts,
+        world_, fc, seed_, span_standing, people, trips_ended, st.active_hosts,
         st.follower_host, day, split_across_ranks_ ? &remote_pairs : nullptr,
         fc.log ? &new_follows : nullptr, split_across_ranks_);
 #ifdef USE_MPI
     if (split_across_ranks_ && fc.usesNetwork())
       applyFollowInvites(remote_pairs, fc, world_, st.follower_host,
-                         fc.log ? &new_follows : nullptr, follower_excl);
+                         fc.log ? &new_follows : nullptr, follower_excl,
+                         trips_ended);
 #endif
   }
 
@@ -350,22 +381,25 @@ void FollowManager::processRule(
 
   // 2. Which hosts are placed somewhere this slot, and where? Local hosts come
   //    from locations; remote (network) hosts from a broadcast. A hop-span
-  //    host counts while its trip runs; a standing host counts while it is
-  //    alive. For a stochastic binding a host that has dropped out is removed
-  //    here so it stops being broadcast and its followers get released below. A
-  //    criteria binding is owned by the daily rebuild, so its set is left
-  //    untouched: an off-hop or just-dead host is simply skipped this slot (its
-  //    followers keep their own schedule) and the next rebuild revises the set.
+  //    host counts through its trip's last slot; a standing host counts while
+  //    it is alive. For a stochastic binding a host that has dropped out is
+  //    removed here so it stops being broadcast and its followers get released
+  //    below. A criteria binding is owned by the daily rebuild, so its set is
+  //    left untouched: an off-hop or just-dead host is simply skipped this slot
+  //    (its followers keep their own schedule) and the next rebuild revises the
+  //    set.
   bool criteria = fc.usesCriteria();
   std::unordered_map<PersonId, HostSlot>& host_loc = slot.host_loc;
   std::unordered_set<PersonId>& active_now = slot.active_now;
   host_loc.clear();
   active_now.clear();
+  slot.trip_ended.clear();
   for (auto it = st.active_hosts.begin(); it != st.active_hosts.end();) {
     auto hi = world_.person_index.find(*it);
     bool live =
         hi != world_.person_index.end() && !world_.people[hi->second].is_dead &&
-        (span_standing || world_.people[hi->second].schedule_hop.isActive());
+        (span_standing ||
+         follow_detail::onTripThisSlot(world_.people[hi->second], trips_ended));
     if (!live) {
       if (criteria) {
         ++it;
@@ -375,6 +409,7 @@ void FollowManager::processRule(
       continue;
     }
     active_now.insert(*it);
+    if (trips_ended.count(*it)) slot.trip_ended.insert(*it);
     const PersonLocation& hl = locations[hi->second];
     if (hl.venue_id >= 0)
       host_loc[*it] = {hl.venue_id, hl.subset_index, hl.activity_index,
@@ -382,8 +417,7 @@ void FollowManager::processRule(
     ++it;
   }
 #ifdef USE_MPI
-  if (cross_rank)
-    broadcastHostLocations(world_, locations, host_loc, active_now);
+  if (cross_rank) broadcastHostLocations(world_, locations, slot);
 #endif
 
   // 3. Release followers whose host has dropped out. Only stochastic bindings

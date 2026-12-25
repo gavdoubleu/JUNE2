@@ -67,8 +67,11 @@ class FollowManager {
   // end of their chain is, and onto their line if they are riding one. Call it
   // once everyone else's location for the slot is settled. Collective under
   // MPI: every rank calls it.
+  // trips_ended lists this rank's people whose trip ended this slot: they spent
+  // the slot on the trip, though their hop is already cleared.
   FollowSlotResult placeFollowers(double current_time,
-                                  std::vector<PersonLocation>& locations);
+                                  std::vector<PersonLocation>& locations,
+                                  const std::vector<PersonId>& trips_ended);
 
   // One entry per stochastic rule. A criteria rule has nothing to save: it
   // works its bonds out again on the first slot after a restore.
@@ -101,9 +104,15 @@ class FollowManager {
   // the first rule that binds it; a host may follow too, see mirrorRule).
   void processRule(int day, uint8_t rule_id,
                    const std::vector<PersonLocation>& locations,
+                   const std::unordered_set<PersonId>& trips_ended,
                    follow_detail::RuleSlot& slot,
                    std::unordered_set<PersonId>& committed_followers,
                    std::vector<NewFollow>& new_follows_out);
+
+  // Drop the bonds and Tried Hosts of trips that ended this slot. Run once
+  // followers are placed, so a trip's last slot is still spent together and the
+  // host's next trip rolls afresh.
+  void releaseEndedTrips(const std::vector<follow_detail::RuleSlot>& slots);
 
   // Move one rule's followers onto the end of their chain. parent maps each
   // follower in a chain to its host. cotravel collects (follower, host) pairs

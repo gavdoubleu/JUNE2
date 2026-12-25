@@ -106,26 +106,94 @@ TEST_CASE("when a Chain Root dies the follower goes to the middle host") {
 // Trips
 // ===========================================================================
 
-TEST_CASE("a trip's follower is released at its end and gathered on the next") {
+TEST_CASE("a trip's follower stays through its last slot, then is released") {
   WorldState world = buildHouseholds({{40.f, 5.f}, {30.f}});
   FollowSlots slots(world, {stochasticRule(FollowConfig::Span::Hop)});
   slots.setOwnPlace(0, 1);
   CHECK(slots.run(0.25).new_follows.empty());
 
-  for (const int trip : {1, 2}) {
-    CAPTURE(trip);
+  // The second trip starts the slot after the first ends, and rolls again.
+  for (const double start : {1.0, 1.75}) {
+    CAPTURE(start);
     slots.startTrip(0);
-    CHECK(newBonds(slots.run(trip + 0.25)) == Bonds{{1, 0}});
+    CHECK(newBonds(slots.run(start)) == Bonds{{1, 0}});
     CHECK(slots.venueOf(1) == 1);
     // Bound for the trip, not again each slot.
-    CHECK(slots.run(trip + 0.5).new_follows.empty());
+    CHECK(slots.run(start + 0.25).new_follows.empty());
     CHECK(slots.venueOf(1) == 1);
 
-    slots.endTrip(0);
-    CHECK(slots.run(trip + 0.75).placements.empty());
-    CHECK(slots.venueOf(1) == 0);
+    slots.finishTrip(0);
+    const FollowSlotResult last = slots.run(start + 0.5);
+    CHECK(last.new_follows.empty());
+    CHECK(placedRoots(last) == Bonds{{1, 0}});
+    CHECK(slots.venueOf(1) == 1);
+    // A checkpoint taken now holds nothing of the trip.
     CHECK(saved(slots).bonds.empty());
     CHECK(saved(slots).tried_hosts.empty());
+  }
+
+  CHECK(slots.run(2.5).placements.empty());
+  CHECK(slots.venueOf(1) == 0);
+}
+
+TEST_CASE("a trip of one slot gathers followers for that slot") {
+  WorldState world = buildHouseholds({{40.f, 5.f}, {30.f}});
+  FollowSlots slots(world, {stochasticRule(FollowConfig::Span::Hop)});
+  slots.setOwnPlace(0, 1);
+  slots.finishTrip(0);
+  CHECK(newBonds(slots.run(1.0)) == Bonds{{1, 0}});
+  CHECK(slots.venueOf(1) == 1);
+  CHECK(saved(slots).bonds.empty());
+  CHECK(saved(slots).tried_hosts.empty());
+}
+
+TEST_CASE("a visit starting as a trip ends is a trip of its own") {
+  WorldState world = buildHouseholds({{40.f, 5.f}, {30.f}});
+  FollowSlots slots(world, {stochasticRule(FollowConfig::Span::Hop)});
+  slots.setOwnPlace(0, 1);
+  slots.startTrip(0);
+  slots.run(1.0);
+
+  slots.finishTrip(0);
+  slots.startTrip(0);
+  const FollowSlotResult last = slots.run(1.25);
+  CHECK(last.new_follows.empty());
+  CHECK(placedRoots(last) == Bonds{{1, 0}});
+  CHECK(saved(slots).bonds.empty());
+  CHECK(saved(slots).tried_hosts.empty());
+
+  // The host is away throughout, but rolls again for the visit.
+  CHECK(newBonds(slots.run(1.5)) == Bonds{{1, 0}});
+  CHECK(slots.venueOf(1) == 1);
+}
+
+TEST_CASE("someone in the last slot of their own trip is not gathered") {
+  WorldState world = buildHouseholds({{40.f, 5.f, 6.f}, {30.f}});
+  FollowSlots slots(world, {stochasticRule(FollowConfig::Span::Hop)});
+  slots.setOwnPlace(0, 1);
+  slots.startTrip(1);
+  slots.run(0.25);
+
+  slots.finishTrip(1);
+  slots.startTrip(0);
+  CHECK(newBonds(slots.run(0.5)) == Bonds{{2, 0}});
+  CHECK(slots.venueOf(1) == 0);
+  // Their parent looks once a trip, so does not pick them up later.
+  CHECK(slots.run(0.75).new_follows.empty());
+  CHECK(slots.venueOf(1) == 0);
+}
+
+TEST_CASE("a standing host keeps their followers when a trip ends") {
+  WorldState world = buildHouseholds({{40.f, 5.f}, {30.f}});
+  FollowSlots slots(world, {stochasticRule(FollowConfig::Span::Standing)});
+  slots.setOwnPlace(0, 1);
+  slots.startTrip(0);
+  CHECK(newBonds(slots.run(0.25)) == Bonds{{1, 0}});
+  slots.finishTrip(0);
+  for (const double time : {0.5, 0.75}) {
+    CAPTURE(time);
+    CHECK(placedRoots(slots.run(time)) == Bonds{{1, 0}});
+    CHECK(saved(slots).bonds == BondList{{1, 0}});
   }
 }
 
@@ -158,7 +226,7 @@ TEST_CASE("a trip's roll is keyed on the day the host enrols") {
   SUBCASE("each trip rolls afresh") {
     FollowSlots slots(world, {rule});
     CHECK(gathered(slots, 3.0, 1) == rolledUnder(3));
-    for (PersonId host = 0; host < people; host += 2) slots.endTrip(host);
+    for (PersonId host = 0; host < people; host += 2) slots.finishTrip(host);
     slots.run(4.0);
     CHECK(gathered(slots, 5.0, 1) == rolledUnder(5));
   }
@@ -216,7 +284,7 @@ TEST_CASE("a standing host rolls once, so never gathers someone freed later") {
   slots.startTrip(2);
   CHECK(newBonds(slots.run(0.25)) == Bonds{{1, 0}});
 
-  slots.endTrip(2);
+  slots.finishTrip(2);
   for (const double time : {0.5, 1.25}) {
     CAPTURE(time);
     CHECK(slots.run(time).new_follows.empty());
@@ -225,26 +293,37 @@ TEST_CASE("a standing host rolls once, so never gathers someone freed later") {
   }
 }
 
-TEST_CASE("a follower whose host returns as another leaves is left behind") {
-  // Hosts enrol before ended trips are released, so when 1 looks, child 2 is
-  // still bound to 0. 1 does not look again.
+TEST_CASE("a shared follower is free for a trip after their host's last slot") {
   WorldState world = buildHouseholds({{40.f, 41.f, 5.f}, {30.f}, {30.f}});
   FollowSlots slots(world, {stochasticRule(FollowConfig::Span::Hop)});
   slots.setOwnPlace(0, 1);
   slots.setOwnPlace(1, 2);
   slots.startTrip(0);
   CHECK(newBonds(slots.run(0.25)) == Bonds{{2, 0}});
+  slots.finishTrip(0);
 
-  slots.endTrip(0);
-  slots.startTrip(1);
-  for (const double time : {0.5, 0.75, 1.25}) {
-    CAPTURE(time);
-    const FollowSlotResult result = slots.run(time);
-    CHECK(result.new_follows.empty());
-    CHECK(result.placements.empty());
-    CHECK(slots.venueOf(2) == 0);
-    CHECK(saved(slots).bonds.empty());
-    CHECK(saved(slots).tried_hosts == People{1});
+  SUBCASE("starting the next slot, it gathers them") {
+    CHECK(placedRoots(slots.run(0.5)) == Bonds{{2, 0}});
+    slots.startTrip(1);
+    CHECK(newBonds(slots.run(0.75)) == Bonds{{2, 1}});
+    CHECK(slots.venueOf(2) == 2);
+  }
+  SUBCASE("starting in that last slot, it leaves them behind") {
+    // Child 2 is still with 0 when 1 looks, and 1 does not look again.
+    slots.startTrip(1);
+    const FollowSlotResult shared = slots.run(0.5);
+    CHECK(shared.new_follows.empty());
+    CHECK(placedRoots(shared) == Bonds{{2, 0}});
+    CHECK(slots.venueOf(2) == 1);
+    for (const double time : {0.75, 1.25}) {
+      CAPTURE(time);
+      const FollowSlotResult result = slots.run(time);
+      CHECK(result.new_follows.empty());
+      CHECK(result.placements.empty());
+      CHECK(slots.venueOf(2) == 0);
+      CHECK(saved(slots).bonds.empty());
+      CHECK(saved(slots).tried_hosts == People{1});
+    }
   }
 }
 
@@ -280,9 +359,18 @@ TEST_CASE("a criteria hop host is followed only while on a trip") {
   CHECK(placedRoots(slots.run(0.5)) == Bonds{{1, 0}});
   CHECK(slots.venueOf(1) == 1);
 
-  slots.endTrip(0);
+  // The last slot counts, and the bond outlives the trip.
+  slots.finishTrip(0);
+  CHECK(placedRoots(slots.run(0.625)) == Bonds{{1, 0}});
+  CHECK(slots.venueOf(1) == 1);
   CHECK(slots.run(0.75).placements.empty());
   CHECK(slots.venueOf(1) == 0);
+
+  // A second trip the same day needs no new bond.
+  slots.startTrip(0);
+  const FollowSlotResult again = slots.run(0.875);
+  CHECK(again.new_follows.empty());
+  CHECK(placedRoots(again) == Bonds{{1, 0}});
 }
 
 // ===========================================================================
@@ -306,7 +394,7 @@ TEST_CASE("a manager restored mid-trip carries on as the saved one would") {
   CHECK(newBonds(original.run(0.25)) == Bonds{{2, 1}, {4, 3}});
   original.startTrip(0);
   CHECK(newBonds(original.run(0.5)) == Bonds{{2, 0}});
-  original.endTrip(0);
+  original.finishTrip(0);
   original.run(0.75);
   CHECK(saved(original).bonds == BondList{{4, 3}});
   CHECK(saved(original).tried_hosts == People{1, 3});

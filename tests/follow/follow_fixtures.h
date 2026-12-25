@@ -184,7 +184,8 @@ inline FollowConfig networkRule(WorldState& world, double max_follower_age) {
 // The seed every FollowSlots runs under.
 inline constexpr uint64_t kFollowSeed = 1;
 
-// Runs whole slots of a set of follow rules through FollowManager, on one rank.
+// Runs whole slots of a set of follow rules through FollowManager. With the
+// world split across ranks, each rank runs one of these over its own people.
 // Everyone has a place of their own, by default the first venue they are
 // assigned to, and is put back there before each slot, as the activity step
 // does. Every rule logs, so a slot's result lists each bond it made. The world
@@ -195,12 +196,13 @@ class FollowSlots {
   // anyone follows. policies and line_allocator must outlive this too.
   FollowSlots(WorldState& world, std::vector<FollowConfig> rules,
               PolicyManager* policies = nullptr,
-              RuntimeGroupAllocator* line_allocator = nullptr)
+              RuntimeGroupAllocator* line_allocator = nullptr,
+              bool split_across_ranks = false)
       : world_(world),
         follows_(resolved(world, std::move(rules))),
         line_allocator_(line_allocator),
-        manager(world, follows_, kFollowSeed, policies,
-                line_allocator, /*split_across_ranks=*/false) {
+        manager(world, follows_, kFollowSeed, policies, line_allocator,
+                split_across_ranks) {
     for (const Person& person : world.people) {
       PersonLocation& own = own_locations_.emplace_back();
       own.person_id = person.id;
@@ -233,8 +235,12 @@ class FollowSlots {
     hop = ScheduleHop::begin(/*hop_idx=*/0, /*return_idx=*/-1);
     hop.temp_slot_progress = slots_done;
   }
-  void endTrip(PersonId person) {
+  // The next slot run is the last of this person's trip. As in a real slot,
+  // the hop is cleared by the time follows are settled. A startTrip after this
+  // and before the slot is a visit that starts as the trip ends.
+  void finishTrip(PersonId person) {
     world_.people[indexOf(person)].schedule_hop = ScheduleHop{};
+    trips_ended_.push_back(person);
   }
   void kill(PersonId person) { world_.people[indexOf(person)].is_dead = true; }
 
@@ -245,7 +251,9 @@ class FollowSlots {
       line_allocator_->allocateForSlot(/*time_slot_index=*/0,
                                        /*day_type_idx=*/0, TimeSlot{}, time,
                                        /*delta_hours=*/1.0, locations_);
-    return manager.placeFollowers(time, locations_);
+    const std::vector<PersonId> trips_ended = std::move(trips_ended_);
+    trips_ended_.clear();
+    return manager.placeFollowers(time, locations_, trips_ended);
   }
 
   // Where a person was in the last slot run.
@@ -273,6 +281,7 @@ class FollowSlots {
   RuntimeGroupAllocator* const line_allocator_;
   std::vector<PersonLocation> own_locations_;  // in world.people order
   std::vector<PersonLocation> locations_;
+  std::vector<PersonId> trips_ended_;  // in the next slot run
 
  public:
   // For snapshot and restore. Declared last: it refers to the members above.

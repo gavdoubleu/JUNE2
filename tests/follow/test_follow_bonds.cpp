@@ -105,8 +105,9 @@ TEST_CASE("an earlier rule that binds later takes the follower over") {
 
   // The daily bond was dropped, not hidden: it is not back when the trip ends,
   // only at the next daily rebuild.
-  slots.endTrip(0);
-  CHECK(slots.run(0.75).placements.empty());
+  slots.finishTrip(0);
+  CHECK(placedRoots(slots.run(0.75)) == Bonds{{2, 0}});
+  CHECK(slots.run(0.875).placements.empty());
   CHECK(slots.venueOf(2) == 0);
   CHECK(newBonds(slots.run(1.25)) == Bonds{{2, 1}});
   CHECK(slots.venueOf(2) == 2);

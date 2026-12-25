@@ -227,7 +227,8 @@ std::unordered_map<PersonId, PersonId> flattenFollowEdges(
 // all folded in, so what the table says is the same at any rank count.
 FollowPeople buildFollowPeople(
     WorldState& world, const FollowConfig& fc, bool free_followers_only,
-    const std::unordered_set<PersonId>& follower_excl, bool exchange) {
+    const std::unordered_set<PersonId>& follower_excl,
+    const std::unordered_set<PersonId>& trips_ended, bool exchange) {
   const PersonId max_id = maxPersonIdAcrossRanks(world, exchange);
   FollowPeople out;
   out.bits.assign(static_cast<size_t>(max_id + 1), 0);
@@ -235,7 +236,7 @@ FollowPeople buildFollowPeople(
     if (p.is_dead) continue;
     uint8_t b = 0;
     if (!follower_excl.count(p.id) &&
-        (!free_followers_only || !p.schedule_hop.isActive()) &&
+        (!free_followers_only || !onTripThisSlot(p, trips_ended)) &&
         filtering::matchesCriteria(p, &world, fc.follower))
       b |= FollowPeople::kCanFollow;
     if (filtering::matchesCriteria(p, &world, fc.host))
@@ -408,7 +409,8 @@ bool hostRollsFollow(const FollowConfig& fc, uint64_t seed, PersonId host,
 // does not depend on the order hosts are visited.
 void enrolFollowHosts(
     WorldState& world, const FollowConfig& fc, uint64_t seed, bool standing,
-    const FollowPeople& people, std::unordered_set<PersonId>& active_hosts,
+    const FollowPeople& people, const std::unordered_set<PersonId>& trips_ended,
+    std::unordered_set<PersonId>& active_hosts,
     std::unordered_map<PersonId, PersonId>& follower_host, int current_day,
     std::vector<std::pair<PersonId, PersonId>>* remote_invites,
     std::unordered_map<PersonId, PersonId>* new_follows, bool exchange) {
@@ -429,7 +431,7 @@ void enrolFollowHosts(
   std::vector<int32_t> requests;  // venue pools: host, venue count, venues
   for (Person& host : world.people) {
     if (host.is_dead) continue;
-    if (!standing && !host.schedule_hop.isActive()) continue;
+    if (!standing && !onTripThisSlot(host, trips_ended)) continue;
     if (active_hosts.count(host.id)) continue;
     if (!people.canHost(host.id)) continue;
     active_hosts.insert(host.id);

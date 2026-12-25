@@ -37,11 +37,21 @@ struct HostSlot {
 };
 
 // One rule's view of this slot: which hosts are placed somewhere, and where,
-// read before any follower moves.
+// read before any follower moves. trip_ended holds the hosts in active_now for
+// whom this is the last slot of a trip.
 struct RuleSlot {
   std::unordered_map<PersonId, HostSlot> host_loc;
   std::unordered_set<PersonId> active_now;
+  std::unordered_set<PersonId> trip_ended;
 };
+
+// Did this person spend the slot on a trip? The hop of someone in their trip's
+// last slot is already cleared, so isActive() alone would miss them.
+// trips_ended is this rank's people whose trip ended this slot.
+inline bool onTripThisSlot(const Person& person,
+                           const std::unordered_set<PersonId>& trips_ended) {
+  return person.schedule_hop.isActive() || trips_ended.count(person.id) != 0;
+}
 
 // One live bond this slot: follower goes where host goes, under rule `rule`.
 struct FollowEdge {
@@ -92,7 +102,8 @@ struct FollowPeople {
 // itself follow.
 FollowPeople buildFollowPeople(
     WorldState& world, const FollowConfig& fc, bool free_followers_only,
-    const std::unordered_set<PersonId>& follower_excl, bool exchange);
+    const std::unordered_set<PersonId>& follower_excl,
+    const std::unordered_set<PersonId>& trips_ended, bool exchange);
 
 // Every rank's packed int records, or the local ones when exchange is false.
 std::vector<int32_t> gatherAllRanks(const std::vector<int32_t>& local,
@@ -154,7 +165,8 @@ bool strandsRider(const RuntimeGroupAllocator& allocator,
 // pool and binds the followers this rank owns.
 void enrolFollowHosts(
     WorldState& world, const FollowConfig& fc, uint64_t seed, bool standing,
-    const FollowPeople& people, std::unordered_set<PersonId>& active_hosts,
+    const FollowPeople& people, const std::unordered_set<PersonId>& trips_ended,
+    std::unordered_set<PersonId>& active_hosts,
     std::unordered_map<PersonId, PersonId>& follower_host, int current_day,
     std::vector<std::pair<PersonId, PersonId>>* remote_invites,
     std::unordered_map<PersonId, PersonId>* new_follows, bool exchange);
