@@ -11,6 +11,7 @@
 #include "core/types.h"
 #include "core/world_state.h"
 #include "epidemiology/policy.h"
+#include "simulation/follow_rules/follow_exchange.h"
 
 // Internal helpers of the follow subsystem, exposed here only so the follow
 // unit tests can drive the binding logic directly on a synthetic world. The
@@ -53,12 +54,6 @@ inline bool onTripThisSlot(const Person& person,
   return person.schedule_hop.isActive() || trips_ended.count(person.id) != 0;
 }
 
-// One live bond this slot: follower goes where host goes, under rule `rule`.
-struct FollowEdge {
-  int rule;
-  PersonId follower, host;
-};
-
 // Settle chains. Edges are taken in a fixed order (rule, then host id, then
 // follower id); one that would make a person their own root is refused and
 // appended to `refused`. Returns follower -> host for the accepted edges, which
@@ -73,11 +68,6 @@ inline PersonId followRoot(const std::unordered_map<PersonId, PersonId>& parent,
     p = it->second;
   return p;
 }
-
-// The highest person id in the world, and a bitwise-or of a per-person byte
-// table across ranks (both are no-ops when exchange is false).
-PersonId maxPersonIdAcrossRanks(const WorldState& world, bool exchange);
-void orAcrossRanks(std::vector<uint8_t>& bits, bool exchange);
 
 // Who may follow and who may host under one rule, for every person in the
 // world, identical on every rank. See buildFollowPeople.
@@ -95,19 +85,15 @@ struct FollowPeople {
   }
 };
 
-// Fill the table from the people this rank owns, then merge it across ranks
-// when exchange is set. A person may follow if alive, eligible, barred by no
+// Fill the table from the people this rank owns, then merge it across ranks.
+// A person may follow if alive, eligible, barred by no
 // earlier rule (follower_excl) and, when free_followers_only, not away on a
 // trip of their own. A person may host if alive, host-eligible; a host may
 // itself follow.
 FollowPeople buildFollowPeople(
     WorldState& world, const FollowConfig& fc, bool free_followers_only,
     const std::unordered_set<PersonId>& follower_excl,
-    const std::unordered_set<PersonId>& trips_ended, bool exchange);
-
-// Every rank's packed int records, or the local ones when exchange is false.
-std::vector<int32_t> gatherAllRanks(const std::vector<int32_t>& local,
-                                    bool exchange);
+    const std::unordered_set<PersonId>& trips_ended, FollowExchange& exchange);
 
 // A host's deterministic per-(seed, host, day) probability roll. key_day is as
 // for poolVenues.
@@ -115,14 +101,16 @@ bool hostRollsFollow(const FollowConfig& fc, uint64_t seed, PersonId host,
                      int key_day);
 
 // Rebuild the criteria bindings from scratch: every eligible person follows the
-// lowest-id eligible host in its pool, as the table says.
+// lowest-id eligible host in its pool, as the table says. A pick of a host on
+// another rank is added to remote_hosts.
 void rebuildCriteriaBindings(
     WorldState& world, const FollowConfig& fc, uint64_t seed,
     const FollowPeople& people,
     std::unordered_map<PersonId, PersonId>& follower_host,
     std::unordered_set<PersonId>& active_hosts,
-    std::vector<std::pair<PersonId, PersonId>>* remote_hosts,
-    std::unordered_map<PersonId, PersonId>* new_follows, bool exchange);
+    std::vector<FollowPick>& remote_hosts,
+    std::unordered_map<PersonId, PersonId>* new_follows,
+    FollowExchange& exchange);
 
 // Is venue_type one of the rule's excepted venue types?
 bool venueExcepted(const FollowConfig& fc, uint8_t venue_type);
@@ -144,7 +132,7 @@ bool mirrorSuppressed(const FollowConfig& fc, int16_t host_activity,
 // The gate keys on host_venue_type, the type the mirror is about to move the
 // follower to, not the type of their own scheduled venue; a gated policy asked
 // about the latter would miss. The activity stays the follower's, since the
-// mirror leaves it alone. The type comes off the broadcastHostLocations wire,
+// mirror leaves it alone. The type comes with the host's location,
 // since a cross-rank host's venue is outside this rank's halo and cannot be
 // typed locally. An unresolvable type throws. The host's venue goes along with
 // its type, so a venue a trigger has closed is closed to a mirroring follower.
@@ -162,14 +150,16 @@ bool strandsRider(const RuntimeGroupAllocator& allocator,
                   VenueId follower_venue, VenueId host_venue);
 
 // Stochastic enrolment: each host rolls once and gathers followers from its
-// pool and binds the followers this rank owns.
-void enrolFollowHosts(
-    WorldState& world, const FollowConfig& fc, uint64_t seed, bool standing,
-    const FollowPeople& people, const std::unordered_set<PersonId>& trips_ended,
-    std::unordered_set<PersonId>& active_hosts,
-    std::unordered_map<PersonId, PersonId>& follower_host, int current_day,
-    std::vector<std::pair<PersonId, PersonId>>* remote_invites,
-    std::unordered_map<PersonId, PersonId>* new_follows, bool exchange);
+// pool and binds the followers this rank owns. A network partner on another
+// rank is added to remote_invites.
+void enrolFollowHosts(WorldState& world, const FollowConfig& fc, uint64_t seed,
+                      bool standing, const FollowPeople& people,
+                      const std::unordered_set<PersonId>& trips_ended,
+                      std::unordered_set<PersonId>& active_hosts,
+                      std::unordered_map<PersonId, PersonId>& follower_host,
+                      int current_day, std::vector<FollowPick>& remote_invites,
+                      std::unordered_map<PersonId, PersonId>* new_follows,
+                      FollowExchange& exchange);
 
 }  // namespace follow_detail
 }  // namespace june

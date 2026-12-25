@@ -203,6 +203,7 @@ set(JUNE_CORE_SOURCES
     src/simulation/simulator_checkpoint.cpp
     src/simulation/simulator_encounters.cpp
     src/simulation/follow_rules/bindings.cpp
+    src/simulation/follow_rules/follow_exchange.cpp
     src/simulation/follow_rules/follow_manager.cpp
     src/simulation/simulator_reporting.cpp
     src/simulation/simulator_restore.cpp
@@ -227,7 +228,8 @@ if(MPI_FOUND)
        src/parallel/domain_communicator_infections.cpp
        src/parallel/visitor_wire.cpp
        src/parallel/visitor_payload.cpp
-       src/simulation/encounters/mpi_encounter_exchange.cpp)
+       src/simulation/encounters/mpi_encounter_exchange.cpp
+       src/simulation/follow_rules/mpi_follow_exchange.cpp)
 endif()
 
 # Create the library
@@ -410,6 +412,7 @@ if(BUILD_TESTING)
 
       test_follow
       follow/test_follow_bonds
+      follow/test_follow_exchange
       follow/test_follow_placement
       follow/test_follow_trips
       test_policy
@@ -500,10 +503,25 @@ if(BUILD_TESTING)
              COMMAND ${MPIEXEC_EXECUTABLE} -np 2 --oversubscribe
                      ${CMAKE_CURRENT_BINARY_DIR}/test_mpi_encounter_wire
              WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    add_june_test(test_mpi_routed_send "tests/test_mpi_routed_send.cpp" "${MPIEXEC_EXECUTABLE}" 4)
+    add_test(NAME test_mpi_routed_send_np2
+             COMMAND ${MPIEXEC_EXECUTABLE} -np 2 --oversubscribe
+                     ${CMAKE_CURRENT_BINARY_DIR}/test_mpi_routed_send
+             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    add_june_test(test_mpi_follow_exchange "tests/follow/test_mpi_follow_exchange.cpp" "${MPIEXEC_EXECUTABLE}" 4)
+    add_test(NAME test_mpi_follow_exchange_np2
+             COMMAND ${MPIEXEC_EXECUTABLE} -np 2 --oversubscribe
+                     ${CMAKE_CURRENT_BINARY_DIR}/test_mpi_follow_exchange
+             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     add_june_test(test_mpi_follow_trips "tests/follow/test_mpi_follow_trips.cpp" "${MPIEXEC_EXECUTABLE}" 4)
     add_test(NAME test_mpi_follow_trips_np2
              COMMAND ${MPIEXEC_EXECUTABLE} -np 2 --oversubscribe
                      ${CMAKE_CURRENT_BINARY_DIR}/test_mpi_follow_trips
+             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    add_june_test(test_mpi_follow_split_world "tests/follow/test_mpi_follow_split_world.cpp" "${MPIEXEC_EXECUTABLE}" 4)
+    add_test(NAME test_mpi_follow_split_world_np2
+             COMMAND ${MPIEXEC_EXECUTABLE} -np 2 --oversubscribe
+                     ${CMAKE_CURRENT_BINARY_DIR}/test_mpi_follow_split_world
              WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     foreach(_np 1 2)
       add_test(NAME test_mpi_case_response_np${_np}

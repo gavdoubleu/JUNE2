@@ -546,9 +546,10 @@ Simulator::Simulator(WorldState& world, Config& config,
                                config_.simulation.start_date);
   }
   interaction_manager_->setPolicyManager(policy_manager_.get());
+  follow_exchange_ = makeFollowExchange(domain_mgr_);
   follow_manager_ = std::make_unique<FollowManager>(
       world_, config_.follows, config_.simulation.random_seed,
-      policy_manager_.get(), runtime_group_allocator_.get(), getNumRanks() > 1);
+      policy_manager_.get(), runtime_group_allocator_.get(), *follow_exchange_);
 
   // Set policy manager in domain manager (if in parallel mode)
 #ifdef USE_MPI

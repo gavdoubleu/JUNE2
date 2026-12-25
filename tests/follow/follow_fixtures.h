@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "activity/runtime_group_allocator.h"
 #include "core/config.h"
 #include "core/world_state.h"
+#include "simulation/follow_rules/follow_exchange.h"
 #include "simulation/follow_rules/follow_manager.h"
 
 namespace june::follow_fixtures {
@@ -185,7 +187,8 @@ inline FollowConfig networkRule(WorldState& world, double max_follower_age) {
 inline constexpr uint64_t kFollowSeed = 1;
 
 // Runs whole slots of a set of follow rules through FollowManager. With the
-// world split across ranks, each rank runs one of these over its own people.
+// world split across ranks, each rank runs one of these over its own people,
+// with an exchange that reaches the others.
 // Everyone has a place of their own, by default the first venue they are
 // assigned to, and is put back there before each slot, as the activity step
 // does. Every rule logs, so a slot's result lists each bond it made. The world
@@ -197,12 +200,14 @@ class FollowSlots {
   FollowSlots(WorldState& world, std::vector<FollowConfig> rules,
               PolicyManager* policies = nullptr,
               RuntimeGroupAllocator* line_allocator = nullptr,
-              bool split_across_ranks = false)
+              std::unique_ptr<FollowExchange> exchange =
+                  std::make_unique<SerialFollowExchange>())
       : world_(world),
         follows_(resolved(world, std::move(rules))),
         line_allocator_(line_allocator),
+        exchange_(std::move(exchange)),
         manager(world, follows_, kFollowSeed, policies, line_allocator,
-                split_across_ranks) {
+                *exchange_) {
     for (const Person& person : world.people) {
       PersonLocation& own = own_locations_.emplace_back();
       own.person_id = person.id;
@@ -279,6 +284,7 @@ class FollowSlots {
   WorldState& world_;
   const FollowRulesConfig follows_;
   RuntimeGroupAllocator* const line_allocator_;
+  const std::unique_ptr<FollowExchange> exchange_;
   std::vector<PersonLocation> own_locations_;  // in world.people order
   std::vector<PersonLocation> locations_;
   std::vector<PersonId> trips_ended_;  // in the next slot run

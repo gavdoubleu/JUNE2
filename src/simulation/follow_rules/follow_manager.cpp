@@ -2,6 +2,7 @@
 // resolved. The binding helpers are in simulation/follow_rules/bindings.h.
 #include "simulation/follow_rules/follow_manager.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -15,9 +16,7 @@
 #include "core/world_state.h"
 #include "epidemiology/policy.h"
 #include "simulation/follow_rules/bindings.h"
-#ifdef USE_MPI
-#include "parallel/mpi_utils.h"
-#endif
+#include "simulation/follow_rules/follow_exchange.h"
 
 namespace june {
 
@@ -29,33 +28,21 @@ namespace {
 // host's venue in its own halo and so cannot type it locally.
 using follow_detail::HostSlot;
 
-#ifdef USE_MPI
-// Route network follow invites across ranks: apply each (follower, host) pair
-// whose follower is local, keeping the smallest host_id (order-independent, so
-// identical at any rank count). A follower already claimed by an earlier rule
-// on its own rank is dropped here, so exclusivity holds at any rank count.
-void applyFollowInvites(
-    const std::vector<std::pair<PersonId, PersonId>>& invites,
-    const FollowConfig& fc, WorldState& world,
-    std::unordered_map<PersonId, PersonId>& follower_host,
-    std::unordered_map<PersonId, PersonId>* new_follows,
-    const std::unordered_set<PersonId>& follower_excl,
-    const std::unordered_set<PersonId>& trips_ended) {
-  std::vector<int32_t> local;
-  local.reserve(invites.size() * 2);
+// Bind the followers here whom hosts on other ranks invited, keeping the
+// smallest host id (order-independent, so identical at any rank count). A
+// follower already claimed by an earlier rule is skipped, so exclusivity holds
+// at any rank count.
+void applyFollowInvites(const std::vector<FollowPick>& invites,
+                        const FollowConfig& fc, WorldState& world,
+                        std::unordered_map<PersonId, PersonId>& follower_host,
+                        std::unordered_map<PersonId, PersonId>* new_follows,
+                        const std::unordered_set<PersonId>& follower_excl,
+                        const std::unordered_set<PersonId>& trips_ended) {
   for (const auto& [f, h] : invites) {
-    local.push_back(f);
-    local.push_back(h);
-  }
-  std::vector<int32_t> all = mpi_utils::allgathervInt32(local);
-  for (size_t i = 0; i + 1 < all.size(); i += 2) {
-    PersonId f = all[i], h = all[i + 1];
     if (follower_excl.count(f)) continue;  // claimed by an earlier rule
     auto existing = follower_host.find(f);
     if (existing != follower_host.end() && existing->second <= h) continue;
-    auto mi = world.person_index.find(f);
-    if (mi == world.person_index.end()) continue;  // not local to this rank
-    const Person& fp = world.people[mi->second];
+    const Person& fp = world.people[world.person_index.at(f)];
     if (fp.is_dead || follow_detail::onTripThisSlot(fp, trips_ended)) continue;
     if (!filtering::matchesCriteria(fp, &world, fc.follower)) continue;
     follower_host[f] = h;
@@ -63,93 +50,53 @@ void applyFollowInvites(
   }
 }
 
-// A network criteria follower picks its host locally, but that host may live on
-// another rank. This gathers every (follower, host) pick and each rank adds to
-// its active set the hosts it owns, so their locations get broadcast for
-// mirroring. The follower side of the pick was already recorded locally.
-void activateRemoteCriteriaHosts(
-    const std::vector<std::pair<PersonId, PersonId>>& picks, WorldState& world,
-    std::unordered_set<PersonId>& active_hosts) {
-  std::vector<int32_t> local;
-  local.reserve(picks.size() * 2);
-  for (const auto& [f, h] : picks) {
-    local.push_back(f);
-    local.push_back(h);
-  }
-  std::vector<int32_t> all = mpi_utils::allgathervInt32(local);
-  for (size_t i = 0; i + 1 < all.size(); i += 2) {
-    PersonId h = all[i + 1];
-    if (world.person_index.count(h)) active_hosts.insert(h);
-  }
-}
-
-// Broadcast the hosts that are active this slot so remote followers can mirror.
-// The caller passes a slot already holding this rank's active hosts; each is
-// sent with its location and whether its trip ended, and the received remote
-// hosts are added back into the slot (into host_loc only where they have a
-// venue). The host's activity travels too so the activity exception works
-// cross-rank. Sending only the slot-active hosts (not every enrolled host)
-// keeps an off-hop host from being mirrored on a hop span.
-//
-// Ints per host on the wire. Shared by the packer, the bounds guard and the
-// unpack stride so the two halves cannot drift.
-constexpr size_t kHostLocationInts = 6;
-
-void broadcastHostLocations(WorldState& world,
-                            const std::vector<PersonLocation>& locations,
-                            follow_detail::RuleSlot& slot) {
-  std::vector<int32_t> local;
+// Share where this slot's active hosts are, and add the other ranks' hosts to
+// the slot: to host_loc only where they have a venue. The caller passes a slot
+// already holding this rank's. Sharing only the slot-active hosts (not every
+// enrolled host) keeps an off-hop host from being mirrored on a hop span.
+void addRemoteHosts(WorldState& world,
+                    const std::vector<PersonLocation>& locations,
+                    FollowExchange& exchange, follow_detail::RuleSlot& slot) {
+  std::vector<HostLocation> local;
   for (PersonId h : slot.active_now) {
     auto hi = world.person_index.find(h);
     if (hi == world.person_index.end()) continue;
     const PersonLocation& hl = locations[hi->second];
-    local.push_back(h);
-    local.push_back(hl.venue_id);
-    local.push_back(hl.subset_index);
-    local.push_back(hl.activity_index);
-    local.push_back(world.getVenueTypeId(hl.venue_id));
-    local.push_back(slot.trip_ended.count(h) ? 1 : 0);
+    local.push_back({h, hl.venue_id, hl.subset_index, hl.activity_index,
+                     world.getVenueTypeId(hl.venue_id),
+                     slot.trip_ended.count(h) != 0});
   }
-  std::vector<int32_t> all = mpi_utils::allgathervInt32(local);
-  for (size_t i = 0; i + kHostLocationInts <= all.size();
-       i += kHostLocationInts) {
-    PersonId h = all[i];
-    VenueId v = all[i + 1];
-    SubsetIndex s = all[i + 2];
-    int16_t act = static_cast<int16_t>(all[i + 3]);
-    uint8_t venue_type = static_cast<uint8_t>(all[i + 4]);
-    const bool ended_trip = all[i + 5] != 0;
-    slot.active_now.insert(h);
+  for (const HostLocation& remote : exchange.activeHostLocations(local)) {
+    slot.active_now.insert(remote.host);
     // Before the venue check: a trip can end on a slot with no venue, and its
     // remote followers must still be released.
-    if (ended_trip) slot.trip_ended.insert(h);
-    if (v < 0) continue;
-    // The sender typed this venue against its own all-venue type map, and the
-    // v < 0 check above has already excluded venue-less hosts, so an unknown
-    // type arriving here means the wire and the sender's venue registry have
+    if (remote.ended_trip) slot.trip_ended.insert(remote.host);
+    if (remote.venue < 0) continue;
+    // The host's rank typed this venue against its own all-venue type map, so
+    // an unknown type means the exchange and that rank's venue registry have
     // diverged.
-    if (venue_type == kUnknownVenueTypeId)
-      throw std::runtime_error(
-          "follow: host " + std::to_string(h) +
-          " was broadcast with an unresolvable venue type for venue " +
-          std::to_string(v));
-    slot.host_loc[h] = {v, s, act, venue_type};
+    if (remote.venue_type == kUnknownVenueTypeId)
+      throw std::runtime_error("follow: host " + std::to_string(remote.host) +
+                               " was shared with an unresolvable venue type "
+                               "for venue " +
+                               std::to_string(remote.venue));
+    slot.host_loc[remote.host] = {remote.venue, remote.subset, remote.activity,
+                                  remote.venue_type};
   }
 }
-#endif  // USE_MPI
 
 }  // namespace
 
 FollowManager::FollowManager(WorldState& world, const FollowRulesConfig& config,
                              uint64_t seed, PolicyManager* policies,
                              RuntimeGroupAllocator* line_allocator,
-                             bool split_across_ranks)
+                             FollowExchange& exchange)
     : world_(world),
       rules_(config.rules),
       seed_(seed),
       policies_(policies),
       line_allocator_(line_allocator),
-      split_across_ranks_(split_across_ranks),
+      exchange_(exchange),
       state_(config.rules.size()) {}
 
 std::vector<FollowRuleSnapshot> FollowManager::snapshot() const {
@@ -210,32 +157,25 @@ FollowSlotResult FollowManager::placeFollowers(
   // the live bonds whose follower is also someone's host (everyone else cannot
   // be part of a loop), share them, and settle them: a loop is cut by refusing
   // its last bond in a fixed order, so the cut is the same at any rank count.
-  std::vector<follow_detail::FollowEdge> edges;
+  std::vector<FollowEdge> edges;
   for (size_t ri = 0; ri < rules_.size(); ++ri)
     for (const auto& [f, h] : state_[ri].follower_host)
       if (slots[ri].active_now.count(h))
         edges.push_back({static_cast<int>(ri), f, h});
-  std::vector<uint8_t> is_host(
-      static_cast<size_t>(
-          follow_detail::maxPersonIdAcrossRanks(world_, split_across_ranks_) +
-          1),
-      0);
+  PersonId max_id = -1;
+  for (const auto& e : edges) max_id = std::max({max_id, e.follower, e.host});
+  std::vector<uint8_t> is_host(static_cast<size_t>(max_id + 1), 0);
   for (const auto& e : edges) is_host[static_cast<size_t>(e.host)] = 1;
-  follow_detail::orAcrossRanks(is_host, split_across_ranks_);
-  std::vector<int32_t> flat;
+  exchange_.mergePersonFlags(is_host);
+  std::vector<FollowEdge> linked;
   for (const auto& e : edges)
-    if (is_host[static_cast<size_t>(e.follower)])
-      flat.insert(flat.end(), {e.rule, e.follower, e.host});
-  std::vector<follow_detail::FollowEdge> chain;
-  const std::vector<int32_t> all =
-      follow_detail::gatherAllRanks(flat, split_across_ranks_);
-  for (size_t i = 0; i + 3 <= all.size(); i += 3)
-    chain.push_back({all[i], all[i + 1], all[i + 2]});
+    if (is_host[static_cast<size_t>(e.follower)]) linked.push_back(e);
+  const std::vector<FollowEdge> chain = exchange_.chainBonds(linked);
 
   std::unordered_map<PersonId, PersonId> parent;
   follow_detail::RuleSlot all_hosts;  // every rule's, when there are chains
   if (!chain.empty()) {
-    std::vector<follow_detail::FollowEdge> refused;
+    std::vector<FollowEdge> refused;
     parent = follow_detail::flattenFollowEdges(chain, refused);
     for (const auto& r : refused)
       state_[static_cast<size_t>(r.rule)].follower_host.erase(r.follower);
@@ -246,10 +186,7 @@ FollowSlotResult FollowManager::placeFollowers(
       all_hosts.host_loc.insert(s.host_loc.begin(), s.host_loc.end());
       all_hosts.active_now.insert(s.active_now.begin(), s.active_now.end());
     }
-#ifdef USE_MPI
-    if (split_across_ranks_)
-      broadcastHostLocations(world_, locations, all_hosts);
-#endif
+    addRemoteHosts(world_, locations, exchange_, all_hosts);
   }
 
   // Followers bound for a line take over their host's rider entries, so they
@@ -296,9 +233,9 @@ void FollowManager::processRule(
     std::vector<NewFollow>& new_follows_out) {
   const FollowConfig& fc = rules_[rule_id];
   RuleState& st = state_[rule_id];
-  // With the world split across ranks, who may follow, the hosts of a venue
-  // pool and the capped sets all come from exchanges every rank joins, so the
-  // outcome does not depend on the rank count.
+  // Who may follow, the hosts of a venue pool and the capped sets all come from
+  // exchanges every rank joins, so the outcome does not depend on the rank
+  // count.
 
   // A person follows under at most one rule, the first that binds them; a
   // host may follow too, and a chain is settled once every rule has run. These
@@ -326,53 +263,44 @@ void FollowManager::processRule(
   //    location is broadcast, stochastic routes each remote follower to its
   //    owner.
   bool span_standing = fc.span == FollowConfig::Span::Standing;
-  std::vector<std::pair<PersonId, PersonId>> remote_pairs;
+  std::vector<FollowPick> remote_picks;  // the other person is not on this rank
   std::unordered_map<PersonId, PersonId> new_follows;
   if (fc.usesCriteria()) {
     if (day != st.follow_day) {
       st.follow_day = day;
       const follow_detail::FollowPeople people =
           follow_detail::buildFollowPeople(world_, fc, false, follower_excl,
-                                           trips_ended, split_across_ranks_);
+                                           trips_ended, exchange_);
       follow_detail::rebuildCriteriaBindings(
           world_, fc, seed_, people, st.follower_host, st.active_hosts,
-          split_across_ranks_ ? &remote_pairs : nullptr,
-          fc.log ? &new_follows : nullptr, split_across_ranks_);
-#ifdef USE_MPI
-      if (split_across_ranks_)
-        activateRemoteCriteriaHosts(remote_pairs, world_, st.active_hosts);
-#endif
+          remote_picks, fc.log ? &new_follows : nullptr, exchange_);
+      // A host here whom only followers elsewhere picked must still be active,
+      // so that those followers are told where the host is.
+      for (PersonId host : exchange_.remoteCriteriaHosts(remote_picks))
+        st.active_hosts.insert(host);
     }
   } else {
     const follow_detail::FollowPeople people = follow_detail::buildFollowPeople(
-        world_, fc, true, follower_excl, trips_ended, split_across_ranks_);
-    follow_detail::enrolFollowHosts(
-        world_, fc, seed_, span_standing, people, trips_ended, st.active_hosts,
-        st.follower_host, day, split_across_ranks_ ? &remote_pairs : nullptr,
-        fc.log ? &new_follows : nullptr, split_across_ranks_);
-#ifdef USE_MPI
-    if (split_across_ranks_ && fc.usesNetwork())
-      applyFollowInvites(remote_pairs, fc, world_, st.follower_host,
-                         fc.log ? &new_follows : nullptr, follower_excl,
-                         trips_ended);
-#endif
+        world_, fc, true, follower_excl, trips_ended, exchange_);
+    follow_detail::enrolFollowHosts(world_, fc, seed_, span_standing, people,
+                                    trips_ended, st.active_hosts,
+                                    st.follower_host, day, remote_picks,
+                                    fc.log ? &new_follows : nullptr, exchange_);
+    if (fc.usesNetwork())
+      applyFollowInvites(exchange_.invites(remote_picks), fc, world_,
+                         st.follower_host, fc.log ? &new_follows : nullptr,
+                         follower_excl, trips_ended);
   }
 
   // Does any follower on any rank have a host on another rank? Only then does
-  // a per-slot broadcast of host locations have anything to carry.
-  bool cross_rank = false;
-#ifdef USE_MPI
-  if (split_across_ranks_) {
-    int remote = 0;
-    for (const auto& [follower, host] : st.follower_host)
-      if (!world_.person_index.count(host)) {
-        remote = 1;
-        break;
-      }
-    MPI_Allreduce(MPI_IN_PLACE, &remote, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
-    cross_rank = remote != 0;
-  }
-#endif
+  // sharing host locations have anything to carry.
+  bool has_remote_host = false;
+  for (const auto& [follower, host] : st.follower_host)
+    if (!world_.person_index.count(host)) {
+      has_remote_host = true;
+      break;
+    }
+  const bool cross_rank = exchange_.anyRank(has_remote_host);
 
   // Report each newly-established follow on the follower's rank only. Empty
   // unless the rule asks for a log.
@@ -380,7 +308,7 @@ void FollowManager::processRule(
     new_follows_out.push_back({rule_id, follower, host});
 
   // 2. Which hosts are placed somewhere this slot, and where? Local hosts come
-  //    from locations; remote (network) hosts from a broadcast. A hop-span
+  //    from locations; remote (network) hosts from the exchange. A hop-span
   //    host counts through its trip's last slot; a standing host counts while
   //    it is alive. For a stochastic binding a host that has dropped out is
   //    removed here so it stops being broadcast and its followers get released
@@ -416,9 +344,7 @@ void FollowManager::processRule(
                        world_.getVenueTypeId(hl.venue_id)};
     ++it;
   }
-#ifdef USE_MPI
-  if (cross_rank) broadcastHostLocations(world_, locations, slot);
-#endif
+  if (cross_rank) addRemoteHosts(world_, locations, exchange_, slot);
 
   // 3. Release followers whose host has dropped out. Only stochastic bindings
   //    are consumed this way; a criteria binding persists until the daily

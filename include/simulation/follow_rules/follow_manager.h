@@ -14,6 +14,7 @@
 
 namespace june {
 
+class FollowExchange;
 class PolicyManager;
 class RuntimeGroupAllocator;
 class WorldState;
@@ -58,10 +59,11 @@ class FollowManager {
  public:
   // The references and pointers must outlive this. policies and line_allocator
   // may be null: no policy then keeps a follower back, and nobody rides a line.
-  // split_across_ranks says whether other ranks hold part of the world.
+  // exchange reaches the ranks that hold the rest of the world.
   FollowManager(WorldState& world, const FollowRulesConfig& config,
                 uint64_t seed, PolicyManager* policies,
-                RuntimeGroupAllocator* line_allocator, bool split_across_ranks);
+                RuntimeGroupAllocator* line_allocator,
+                FollowExchange& exchange);
 
   // Forms and drops this slot's bonds, then moves every follower to where the
   // end of their chain is, and onto their line if they are riding one. Call it
@@ -134,7 +136,7 @@ class FollowManager {
   const uint64_t seed_;
   PolicyManager* const policies_;
   RuntimeGroupAllocator* const line_allocator_;
-  const bool split_across_ranks_;
+  FollowExchange& exchange_;
 
   std::vector<RuleState> state_;  // one per rule, in config order
 };

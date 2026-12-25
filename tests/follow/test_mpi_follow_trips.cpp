@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "follow/follow_fixtures.h"
+#include "follow/split_ranks.h"
 #include "test_utils.h"
 
 using namespace june;
@@ -33,22 +34,11 @@ namespace {
 
 using Bonds = std::map<PersonId, PersonId>;
 
+constexpr PersonId kPeople = 5;
 constexpr PersonId kHost = 0;
 constexpr VenueId kHome = 0;
 constexpr VenueId kAway = 1;
 constexpr VenueId kNoVenue = -1;
-
-int worldRank() {
-  int rank = 0;
-  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-  return rank;
-}
-int worldSize() {
-  int size = 1;
-  MPI_Comm_size(MPI_COMM_WORLD, &size);
-  return size;
-}
-bool isMine(PersonId person) { return person % worldSize() == worldRank(); }
 
 // This rank's share of the world: every venue, but only its own people.
 WorldState buildShare() {
@@ -103,9 +93,10 @@ const Bonds kAllChildren{{1, kHost}, {2, kHost}, {3, kHost}};
 
 TEST_CASE("followers on other ranks stay through a trip's last slot") {
   WorldState world = buildShare();
+  SplitRanks ranks(kPeople);
   FollowSlots slots(world,
                     {hopRule(world, FollowConfig::Establishment::Stochastic)},
-                    nullptr, nullptr, /*split_across_ranks=*/true);
+                    nullptr, nullptr, ranks.exchange());
   if (isMine(kHost)) slots.setOwnPlace(kHost, kAway);
 
   // The second trip starts the slot after the first ends.
@@ -129,9 +120,10 @@ TEST_CASE("followers on other ranks stay through a trip's last slot") {
 
 TEST_CASE("a last slot with no venue still releases followers on other ranks") {
   WorldState world = buildShare();
+  SplitRanks ranks(kPeople);
   FollowSlots slots(world,
                     {hopRule(world, FollowConfig::Establishment::Stochastic)},
-                    nullptr, nullptr, /*split_across_ranks=*/true);
+                    nullptr, nullptr, ranks.exchange());
   if (isMine(kHost)) {
     slots.setOwnPlace(kHost, kAway);
     slots.startTrip(kHost);
@@ -149,9 +141,10 @@ TEST_CASE("a last slot with no venue still releases followers on other ranks") {
 
 TEST_CASE("a visit starting as a trip ends gathers again on other ranks") {
   WorldState world = buildShare();
+  SplitRanks ranks(kPeople);
   FollowSlots slots(world,
                     {hopRule(world, FollowConfig::Establishment::Stochastic)},
-                    nullptr, nullptr, /*split_across_ranks=*/true);
+                    nullptr, nullptr, ranks.exchange());
   if (isMine(kHost)) {
     slots.setOwnPlace(kHost, kAway);
     slots.startTrip(kHost);
@@ -174,9 +167,10 @@ TEST_CASE("a visit starting as a trip ends gathers again on other ranks") {
 
 TEST_CASE("someone in their own last slot is not gathered from another rank") {
   WorldState world = buildShare();
+  SplitRanks ranks(kPeople);
   FollowSlots slots(world,
                     {hopRule(world, FollowConfig::Establishment::Stochastic)},
-                    nullptr, nullptr, /*split_across_ranks=*/true);
+                    nullptr, nullptr, ranks.exchange());
   if (isMine(1)) slots.finishTrip(1);
   if (isMine(kHost)) slots.startTrip(kHost);
   CHECK(newBonds(slots.run(1.0)) == mine({{2, kHost}, {3, kHost}}));
@@ -185,9 +179,10 @@ TEST_CASE("someone in their own last slot is not gathered from another rank") {
 
 TEST_CASE("a criteria follower on another rank stays through the last slot") {
   WorldState world = buildShare();
+  SplitRanks ranks(kPeople);
   FollowSlots slots(world,
                     {hopRule(world, FollowConfig::Establishment::Criteria)},
-                    nullptr, nullptr, /*split_across_ranks=*/true);
+                    nullptr, nullptr, ranks.exchange());
   if (isMine(kHost)) {
     slots.setOwnPlace(kHost, kAway);
     slots.startTrip(kHost);
@@ -206,6 +201,7 @@ TEST_CASE("an off-trip hop host is not followed from another rank") {
   // Host 0 follows adult 4 and child 1 follows 0, always: a chain. Children 2
   // and 3 follow 0 only on a trip.
   WorldState world = buildShare();
+  SplitRanks ranks(kPeople);
   FollowConfig youngest = networkRule(world, 6);
   youngest.name = "youngest";
   FollowConfig older = hopRule(world, FollowConfig::Establishment::Criteria);
@@ -215,7 +211,7 @@ TEST_CASE("an off-trip hop host is not followed from another rank") {
   adults.follower = {ageCrit(">=", 35)};
   adults.host.push_back(ageCrit("<", 35));
   FollowSlots slots(world, {youngest, older, adults}, nullptr, nullptr,
-                    /*split_across_ranks=*/true);
+                    ranks.exchange());
   const Bonds off_trip{{kHost, 4}, {1, 4}};
 
   CHECK(placedRoots(slots.run(1.0)) == mine(off_trip));

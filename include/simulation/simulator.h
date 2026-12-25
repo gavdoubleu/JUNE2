@@ -29,6 +29,7 @@
 #include "simulation/encounters/coordinated_encounter_manager.h"
 #include "simulation/encounters/daily_agenda.h"
 #include "simulation/encounters/eligibility.h"
+#include "simulation/follow_rules/follow_exchange.h"
 #include "simulation/follow_rules/follow_manager.h"
 #include "utils/event_logging/event_logger.h"
 #include "utils/memory_utils.h"
@@ -116,6 +117,8 @@ class Simulator {
   std::unique_ptr<CoordinatedEncounterManager> coordinated_encounter_manager_;
   // How the negotiation crosses ranks; set with the manager.
   std::unique_ptr<EncounterExchange> encounter_exchange_;
+  // How the follow rules reach other ranks. The manager refers to it.
+  std::unique_ptr<FollowExchange> follow_exchange_;
   std::unique_ptr<FollowManager> follow_manager_;
   // Today's encounters on this rank, split by slot. Built once by
   // negotiateAndLogDailyEncounters; injection only reads it.

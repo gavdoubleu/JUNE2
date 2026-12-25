@@ -15,9 +15,6 @@
 #include <vector>
 
 #include "utils/deterministic_rng.h"
-#ifdef USE_MPI
-#include "parallel/mpi_utils.h"
-#endif
 
 namespace june {
 
@@ -155,50 +152,15 @@ bool policySuppressesMirror(PolicyManager* policy_manager,
       SlotVenueType::known(host_venue_type, host_venue), current_time);
 }
 
-// Gather a packed int record list from every rank, or return the local list
-// when the world is not split across ranks. The order of the result depends on
-// the rank count, so every caller groups and sorts what it gets back.
-std::vector<int32_t> gatherAllRanks(const std::vector<int32_t>& local,
-                                    bool exchange) {
-#ifdef USE_MPI
-  if (exchange) return mpi_utils::allgathervInt32(local);
-#endif
-  (void)exchange;
-  return local;
-}
-
-// Gather (key, value) pairs from every rank and group them by key, each group
-// sorted with no repeats, so the result does not depend on the rank count.
-std::map<int32_t, std::vector<int32_t>> gatherGrouped(
-    const std::vector<int32_t>& local_pairs, bool exchange) {
-  std::map<int32_t, std::vector<int32_t>> grouped;
-  const std::vector<int32_t> all = gatherAllRanks(local_pairs, exchange);
-  for (size_t i = 0; i + 2 <= all.size(); i += 2)
-    grouped[all[i]].push_back(all[i + 1]);
-  for (auto& [key, values] : grouped) sortUnique(values);
+// Group picks by host, each host's followers sorted with no repeats, so the
+// result does not depend on the rank count.
+std::map<PersonId, std::vector<PersonId>> followersByHost(
+    const std::vector<FollowPick>& picks) {
+  std::map<PersonId, std::vector<PersonId>> grouped;
+  for (const FollowPick& pick : picks)
+    grouped[pick.host].push_back(pick.follower);
+  for (auto& [host, followers] : grouped) sortUnique(followers);
   return grouped;
-}
-
-PersonId maxPersonIdAcrossRanks(const WorldState& world, bool exchange) {
-  PersonId max_id = -1;
-  for (const Person& p : world.people) max_id = std::max(max_id, p.id);
-#ifdef USE_MPI
-  if (exchange)
-    MPI_Allreduce(MPI_IN_PLACE, &max_id, 1, MPI_INT32_T, MPI_MAX,
-                  MPI_COMM_WORLD);
-#endif
-  (void)exchange;
-  return max_id;
-}
-
-void orAcrossRanks(std::vector<uint8_t>& bits, bool exchange) {
-#ifdef USE_MPI
-  if (exchange)
-    MPI_Allreduce(MPI_IN_PLACE, bits.data(), static_cast<int>(bits.size()),
-                  MPI_UINT8_T, MPI_BOR, MPI_COMM_WORLD);
-#endif
-  (void)bits;
-  (void)exchange;
 }
 
 std::unordered_map<PersonId, PersonId> flattenFollowEdges(
@@ -228,8 +190,9 @@ std::unordered_map<PersonId, PersonId> flattenFollowEdges(
 FollowPeople buildFollowPeople(
     WorldState& world, const FollowConfig& fc, bool free_followers_only,
     const std::unordered_set<PersonId>& follower_excl,
-    const std::unordered_set<PersonId>& trips_ended, bool exchange) {
-  const PersonId max_id = maxPersonIdAcrossRanks(world, exchange);
+    const std::unordered_set<PersonId>& trips_ended, FollowExchange& exchange) {
+  PersonId max_id = -1;
+  for (const Person& p : world.people) max_id = std::max(max_id, p.id);
   FollowPeople out;
   out.bits.assign(static_cast<size_t>(max_id + 1), 0);
   for (const Person& p : world.people) {
@@ -243,7 +206,7 @@ FollowPeople buildFollowPeople(
       b |= FollowPeople::kCanHost;
     out.bits[static_cast<size_t>(p.id)] = b;
   }
-  orAcrossRanks(out.bits, exchange);
+  exchange.mergePersonFlags(out.bits);
   return out;
 }
 
@@ -270,22 +233,20 @@ void rebuildCriteriaBindings(
     const FollowPeople& people,
     std::unordered_map<PersonId, PersonId>& follower_host,
     std::unordered_set<PersonId>& active_hosts,
-    std::vector<std::pair<PersonId, PersonId>>* remote_hosts,
-    std::unordered_map<PersonId, PersonId>* new_follows, bool exchange) {
+    std::vector<FollowPick>& remote_hosts,
+    std::unordered_map<PersonId, PersonId>* new_follows,
+    FollowExchange& exchange) {
   follower_host.clear();
   active_hosts.clear();
   const bool net = fc.usesNetwork();
 
-  struct VenueHosts {
-    PersonId lowest = -1, second = -1;
-  };
-  std::unordered_map<VenueId, VenueHosts> venue_hosts;
+  std::unordered_map<VenueId, PoolVenueHosts> venue_hosts;
   // The pool venues of this rank's followers, in the order the followers are
   // visited below. Only these venues need their hosts found.
   std::vector<std::vector<VenueId>> pools;
   if (!net) {
     std::unordered_set<VenueId> wanted;
-    std::vector<int32_t> elsewhere;  // wanted venues another rank owns
+    std::vector<VenueId> elsewhere;  // wanted venues another rank owns
     for (const Person& f : world.people) {
       if (!people.canFollow(f.id)) continue;
       pools.push_back(poolVenues(world, fc, seed, f, 0));
@@ -293,10 +254,11 @@ void rebuildCriteriaBindings(
         if (wanted.insert(v).second && !world.getVenue(v))
           elsewhere.push_back(v);
     }
-    const std::vector<int32_t> asked_all = gatherAllRanks(elsewhere, exchange);
+    const std::vector<VenueId> asked_all =
+        exchange.poolVenueRequests(elsewhere);
     const std::unordered_set<VenueId> asked(asked_all.begin(), asked_all.end());
 
-    std::vector<int32_t> answers;
+    std::vector<PoolVenueHosts> answers;
     for (const Venue& v : world.venues) {
       if (std::find(fc.pool_venue_type_ids.begin(),
                     fc.pool_venue_type_ids.end(),
@@ -305,7 +267,8 @@ void rebuildCriteriaBindings(
       const bool local = wanted.count(v.id) != 0;
       const bool remote = asked.count(v.id) != 0;
       if (!local && !remote) continue;
-      VenueHosts vh;
+      PoolVenueHosts vh;
+      vh.venue = v.id;
       for (const auto& sub : world.getSubsets(v)) {
         for (PersonId m : world.getSubsetMembers(sub)) {
           if (!people.canHost(m)) continue;
@@ -318,14 +281,13 @@ void rebuildCriteriaBindings(
         }
       }
       if (local) venue_hosts[v.id] = vh;
-      if (remote) answers.insert(answers.end(), {v.id, vh.lowest, vh.second});
+      if (remote) answers.push_back(vh);
     }
-    const std::vector<int32_t> all = gatherAllRanks(answers, exchange);
-    for (size_t i = 0; i + 3 <= all.size(); i += 3)
-      venue_hosts[all[i]] = {all[i + 1], all[i + 2]};
+    for (const PoolVenueHosts& vh : exchange.poolVenueHosts(answers))
+      venue_hosts[vh.venue] = vh;
   }
 
-  std::vector<std::pair<PersonId, PersonId>> picks;  // (follower, host)
+  std::vector<FollowPick> picks;
   size_t next_pool = 0;
   for (const Person& f : world.people) {
     if (!people.canFollow(f.id)) continue;
@@ -342,7 +304,7 @@ void rebuildCriteriaBindings(
           throw std::runtime_error("follow rule '" + fc.name +
                                    "': pool venue " + std::to_string(v) +
                                    " has no owning rank to list its members");
-        const VenueHosts& vh = it->second;
+        const PoolVenueHosts& vh = it->second;
         PersonId cand = vh.lowest != f.id ? vh.lowest : vh.second;
         if (cand >= 0 && (host < 0 || cand < host)) host = cand;
       }
@@ -351,17 +313,16 @@ void rebuildCriteriaBindings(
   }
 
   if (fc.max_followers) {
-    std::vector<int32_t> flat;
-    for (const auto& [f, h] : picks) flat.insert(flat.end(), {h, f});
     std::unordered_set<PersonId> kept;
-    for (auto& [h, followers] : gatherGrouped(flat, exchange)) {
+    for (auto& [h, followers] : followersByHost(exchange.cappedPicks(picks))) {
       keepLowestHashes(fc, seed, h, followers);
       kept.insert(followers.begin(), followers.end());
     }
-    picks.erase(
-        std::remove_if(picks.begin(), picks.end(),
-                       [&](const auto& p) { return !kept.count(p.first); }),
-        picks.end());
+    picks.erase(std::remove_if(picks.begin(), picks.end(),
+                               [&](const FollowPick& pick) {
+                                 return !kept.count(pick.follower);
+                               }),
+                picks.end());
   }
 
   for (const auto& [f, host] : picks) {
@@ -371,8 +332,8 @@ void rebuildCriteriaBindings(
     // host is added here; a remote one is routed to its owning rank.
     if (world.person_index.count(host))
       active_hosts.insert(host);
-    else if (remote_hosts)
-      remote_hosts->push_back({f, host});
+    else
+      remote_hosts.push_back({f, host});
   }
 }
 
@@ -407,13 +368,14 @@ bool hostRollsFollow(const FollowConfig& fc, uint64_t seed, PersonId host,
 // followers it owns. Nothing in that depends on the rank count.
 // A person picked by several hosts follows the smallest host id, so the outcome
 // does not depend on the order hosts are visited.
-void enrolFollowHosts(
-    WorldState& world, const FollowConfig& fc, uint64_t seed, bool standing,
-    const FollowPeople& people, const std::unordered_set<PersonId>& trips_ended,
-    std::unordered_set<PersonId>& active_hosts,
-    std::unordered_map<PersonId, PersonId>& follower_host, int current_day,
-    std::vector<std::pair<PersonId, PersonId>>* remote_invites,
-    std::unordered_map<PersonId, PersonId>* new_follows, bool exchange) {
+void enrolFollowHosts(WorldState& world, const FollowConfig& fc, uint64_t seed,
+                      bool standing, const FollowPeople& people,
+                      const std::unordered_set<PersonId>& trips_ended,
+                      std::unordered_set<PersonId>& active_hosts,
+                      std::unordered_map<PersonId, PersonId>& follower_host,
+                      int current_day, std::vector<FollowPick>& remote_invites,
+                      std::unordered_map<PersonId, PersonId>* new_follows,
+                      FollowExchange& exchange) {
   const bool net = fc.usesNetwork();
   const int key_day = standing ? 0 : current_day;
 
@@ -428,7 +390,7 @@ void enrolFollowHosts(
     if (new_follows) (*new_follows)[m] = host_id;
     return true;
   };
-  std::vector<int32_t> requests;  // venue pools: host, venue count, venues
+  std::vector<GatherRequest> requests;  // venue pools only
   for (Person& host : world.people) {
     if (host.is_dead) continue;
     if (!standing && !onTripThisSlot(host, trips_ended)) continue;
@@ -441,9 +403,7 @@ void enrolFollowHosts(
     if (!net) {
       std::vector<VenueId> venues = poolVenues(world, fc, seed, host, key_day);
       if (venues.empty()) continue;
-      requests.push_back(host.id);
-      requests.push_back(static_cast<int32_t>(venues.size()));
-      requests.insert(requests.end(), venues.begin(), venues.end());
+      requests.push_back({host.id, std::move(venues)});
       continue;
     }
 
@@ -454,37 +414,26 @@ void enrolFollowHosts(
     }
     sortUnique(picked);
     keepLowestHashes(fc, seed, host.id, picked);
-    for (PersonId m : picked) {
-      if (bindLocal(host.id, m)) continue;
-      if (!remote_invites)
-        throw std::runtime_error("follow rule '" + fc.name + "': partner " +
-                                 std::to_string(m) +
-                                 " lives on another rank and no route to it "
-                                 "was given");
-      remote_invites->push_back({m, host.id});
-    }
+    for (PersonId m : picked)
+      if (!bindLocal(host.id, m)) remote_invites.push_back({m, host.id});
   }
 
   if (!net) {
-    const std::vector<int32_t> all_requests =
-        gatherAllRanks(requests, exchange);
-    std::vector<int32_t> candidates;  // host, member
-    for (size_t i = 0; i + 2 <= all_requests.size();) {
-      const PersonId host_id = all_requests[i];
-      const size_t n = static_cast<size_t>(all_requests[i + 1]);
-      for (size_t k = 0; k < n; ++k) {
-        const Venue* venue = world.getVenue(all_requests[i + 2 + k]);
+    std::vector<FollowPick> candidates;
+    for (const GatherRequest& request : exchange.gatherRequests(requests)) {
+      for (VenueId venue_id : request.venues) {
+        const Venue* venue = world.getVenue(venue_id);
         if (!venue) continue;  // another rank owns it and lists it
         for (const auto& sub : world.getSubsets(*venue)) {
           for (PersonId m : world.getSubsetMembers(sub)) {
-            if (m == host_id || !people.canFollow(m)) continue;
-            candidates.insert(candidates.end(), {host_id, m});
+            if (m == request.host || !people.canFollow(m)) continue;
+            candidates.push_back({m, request.host});
           }
         }
       }
-      i += 2 + n;
     }
-    for (auto& [host_id, pool] : gatherGrouped(candidates, exchange)) {
+    for (auto& [host_id, pool] :
+         followersByHost(exchange.poolCandidates(candidates))) {
       keepLowestHashes(fc, seed, host_id, pool);
       for (PersonId m : pool) bindLocal(host_id, m);
     }

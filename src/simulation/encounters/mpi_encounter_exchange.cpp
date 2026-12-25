@@ -9,12 +9,12 @@
 #include <iostream>
 #include <limits>
 #include <span>
-#include <string>
 #include <utility>
 #include <vector>
 
 #include "parallel/domain_manager.h"
 #include "parallel/mpi_utils.h"
+#include "parallel/routed_send.h"
 #include "parallel/wire_record.h"
 
 namespace {
@@ -97,31 +97,6 @@ const char* unpackReply(const char* ptr, june::EncounterReply& r) {
   return ptr;
 }
 
-// Checks that per-rank byte counts fit in int (MPI_Alltoallv uses int counts).
-// On failure prints context and calls MPI_Abort.
-void checkByteOverflow(const std::vector<int>& counts, int wire_size, int rank,
-                       const char* tag) {
-  const int64_t int_max = std::numeric_limits<int>::max();
-  int64_t running = 0;
-  for (size_t r = 0; r < counts.size(); ++r) {
-    int64_t bytes = static_cast<int64_t>(counts[r]) * wire_size;
-    if (counts[r] < 0 || bytes > int_max) {
-      std::cerr << "[Rank " << rank << "] FATAL: " << tag
-                << " byte-count overflow: counts[" << r << "]=" << counts[r]
-                << " * wire_size=" << wire_size << " = " << bytes
-                << " (int max " << int_max << ")" << std::endl;
-      MPI_Abort(MPI_COMM_WORLD, 101);
-    }
-    running += bytes;
-    if (running > int_max) {
-      std::cerr << "[Rank " << rank << "] FATAL: " << tag
-                << " cumulative byte total overflows int at rank " << r
-                << " (running=" << running << ")" << std::endl;
-      MPI_Abort(MPI_COMM_WORLD, 102);
-    }
-  }
-}
-
 // Checks that a finalised-encounter buffer size fits in int (MPI_Allgatherv
 // uses int counts and displacements). On failure prints context and calls
 // MPI_Abort.
@@ -132,86 +107,6 @@ void checkFinalisedBytesFitInt(int64_t bytes, int rank, const char* what) {
             << " byte-count overflow: " << bytes << " (int max " << int_max
             << ")" << std::endl;
   MPI_Abort(MPI_COMM_WORLD, 105);
-}
-
-// =============================================================================
-// Templated route-and-Alltoallv exchange shared by encounter proposals and
-// replies. The call sites differ only in the record type, wire size, pack and
-// unpack functions, routing field, and the name used in error messages
-// ("proposal" / "reply"). All of those are passed in; the byte-level wire
-// format is the caller's responsibility (delegated to pack_fn / unpack_fn).
-// Received records are not checked here: test_mpi_encounter_wire guards the
-// wire.
-//
-// Template parameters are deduced; pack_fn / unpack_fn / etc. are passed as
-// free functions or lambdas: no std::function, no heap, no vtable dispatch.
-// =============================================================================
-template <typename T, typename Pack, typename Unpack, typename Route>
-void exchangeRoutedRecords(const std::vector<T>& local_records,
-                           std::vector<T>& records_for_this_rank, int rank,
-                           int num_ranks, int wire_size, const char* kind,
-                           Pack pack_fn, Unpack unpack_fn, Route route_fn) {
-  // Route each record to its target rank. A record for a person no rank holds
-  // stays here, where it is rejected as not found and counted, as at 1 rank.
-  std::vector<std::vector<T>> per_rank(num_ranks);
-  for (const auto& rec : local_records) {
-    int target = route_fn(rec);
-    if (target < 0 || target >= num_ranks) {
-      per_rank[rank].push_back(rec);
-    } else {
-      per_rank[target].push_back(rec);
-    }
-  }
-
-  records_for_this_rank = std::move(per_rank[rank]);
-
-  std::vector<int> send_counts(num_ranks, 0);
-  for (int r = 0; r < num_ranks; ++r) {
-    send_counts[r] = static_cast<int>(per_rank[r].size());
-  }
-  send_counts[rank] = 0;  // Don't send to self
-
-  std::string send_tag = std::string(kind) + " send";
-  checkByteOverflow(send_counts, wire_size, rank, send_tag.c_str());
-
-  std::vector<int> recv_counts(num_ranks, 0);
-  MPI_Alltoall(send_counts.data(), 1, MPI_INT, recv_counts.data(), 1, MPI_INT,
-               MPI_COMM_WORLD);
-
-  std::string recv_tag = std::string(kind) + " recv";
-  checkByteOverflow(recv_counts, wire_size, rank, recv_tag.c_str());
-
-  std::vector<int> sd, rd;
-  int total_send, total_recv;
-  june::mpi_utils::computeDisplacements(send_counts, sd, total_send, wire_size);
-  june::mpi_utils::computeDisplacements(recv_counts, rd, total_recv, wire_size);
-
-  std::vector<char> sbuf(total_send);
-  std::vector<char> rbuf(total_recv);
-
-  for (int r = 0; r < num_ranks; ++r) {
-    if (r == rank) continue;
-    char* ptr = sbuf.data() + sd[r];
-    for (const auto& rec : per_rank[r]) ptr = pack_fn(ptr, rec);
-  }
-
-  std::vector<int> sc(num_ranks), rc(num_ranks);
-  for (int i = 0; i < num_ranks; ++i) {
-    sc[i] = send_counts[i] * wire_size;
-    rc[i] = recv_counts[i] * wire_size;
-  }
-  MPI_Alltoallv(sbuf.data(), sc.data(), sd.data(), MPI_BYTE, rbuf.data(),
-                rc.data(), rd.data(), MPI_BYTE, MPI_COMM_WORLD);
-
-  for (int r = 0; r < num_ranks; ++r) {
-    if (r == rank) continue;
-    const char* ptr = rbuf.data() + rd[r];
-    for (int i = 0; i < recv_counts[r]; ++i) {
-      T rec;
-      ptr = unpack_fn(ptr, rec);
-      records_for_this_rank.push_back(rec);
-    }
-  }
 }
 
 // Walks one remote rank's slice of the Allgatherv receive buffer,
@@ -280,11 +175,11 @@ class MpiEncounterExchange : public EncounterExchange {
   std::vector<EncounterProposal> proposals(
       const std::vector<EncounterProposal>& local) override {
     std::vector<EncounterProposal> for_this_rank;
-    exchangeRoutedRecords<EncounterProposal>(
+    mpi_utils::exchangeRoutedRecords<EncounterProposal>(
         local, for_this_rank, domain_mgr_.getRank(), domain_mgr_.getNumRanks(),
         PROPOSAL_WIRE_SIZE, "proposal", packProposal, unpackProposal,
         [this](const EncounterProposal& p) {
-          return domain_mgr_.getPersonRank(p.invitee_id);
+          return rankHoldingOrThisRank(p.invitee_id);
         });
     return for_this_rank;
   }
@@ -292,11 +187,11 @@ class MpiEncounterExchange : public EncounterExchange {
   std::vector<EncounterReply> replies(
       std::vector<EncounterReply> local) override {
     std::vector<EncounterReply> for_this_rank;
-    exchangeRoutedRecords<EncounterReply>(
+    mpi_utils::exchangeRoutedRecords<EncounterReply>(
         local, for_this_rank, domain_mgr_.getRank(), domain_mgr_.getNumRanks(),
         REPLY_WIRE_SIZE, "reply", packReply, unpackReply,
         [this](const EncounterReply& r) {
-          return domain_mgr_.getPersonRank(r.host_id);
+          return rankHoldingOrThisRank(r.host_id);
         });
     return for_this_rank;
   }
@@ -382,6 +277,14 @@ class MpiEncounterExchange : public EncounterExchange {
   }
 
  private:
+  // Where to send a record for a person. One for a person no rank holds stays
+  // here, where it is rejected as not found and counted, as at 1 rank.
+  int rankHoldingOrThisRank(PersonId person) const {
+    const int holder = domain_mgr_.getPersonRank(person);
+    const bool is_rank = holder >= 0 && holder < domain_mgr_.getNumRanks();
+    return is_rank ? holder : domain_mgr_.getRank();
+  }
+
   DomainManager& domain_mgr_;
 };
 
