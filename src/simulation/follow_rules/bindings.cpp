@@ -342,7 +342,7 @@ bool hostRollsFollow(const FollowConfig& fc, uint64_t seed, PersonId host,
 
 // A host rolls once to gather followers from its pool. For a hop span the host
 // must be on a trip and the roll is keyed on the day the host enrols, normally
-// the trip's first. active_hosts, which a checkpoint keeps, stops the host
+// the trip's first. tried_hosts, which a checkpoint keeps, stops the host
 // rolling again on a later day of the trip. For a standing span
 // there is no trip: any alive host rolls once, keyed on (seed, host) with a
 // fixed day of 0, so re-considering it each slot is idempotent and the bond
@@ -363,7 +363,7 @@ bool hostRollsFollow(const FollowConfig& fc, uint64_t seed, PersonId host,
 void enrolFollowHosts(WorldState& world, const FollowConfig& fc, uint64_t seed,
                       bool standing, const FollowPeople& people,
                       const std::unordered_set<PersonId>& trips_ended,
-                      std::unordered_set<PersonId>& active_hosts,
+                      std::unordered_set<PersonId>& tried_hosts,
                       std::unordered_map<PersonId, PersonId>& follower_host,
                       int current_day, std::vector<FollowPick>& remote_invites,
                       std::unordered_map<PersonId, PersonId>* new_follows,
@@ -386,9 +386,9 @@ void enrolFollowHosts(WorldState& world, const FollowConfig& fc, uint64_t seed,
   for (Person& host : world.people) {
     if (host.is_dead) continue;
     if (!standing && !onTripThisSlot(host, trips_ended)) continue;
-    if (active_hosts.count(host.id)) continue;
+    if (tried_hosts.count(host.id)) continue;
     if (!people.canHost(host.id)) continue;
-    active_hosts.insert(host.id);
+    tried_hosts.insert(host.id);
 
     if (!hostRollsFollow(fc, seed, host.id, key_day)) continue;
 

@@ -129,7 +129,7 @@ std::vector<FollowRuleSnapshot> FollowManager::snapshot() const {
     const RuleState& st = state_[ri];
     snapshots.push_back({rules_[ri].name,
                          {st.follower_host.begin(), st.follower_host.end()},
-                         {st.active_hosts.begin(), st.active_hosts.end()}});
+                         {st.tried_hosts.begin(), st.tried_hosts.end()}});
   }
   return snapshots;
 }
@@ -146,8 +146,8 @@ std::vector<std::string> FollowManager::restore(
       matched = true;
       for (const auto& [follower, host] : saved.bonds)
         state_[ri].follower_host[follower] = host;
-      state_[ri].active_hosts.insert(saved.tried_hosts.begin(),
-                                     saved.tried_hosts.end());
+      state_[ri].tried_hosts.insert(saved.tried_hosts.begin(),
+                                    saved.tried_hosts.end());
     }
     if (!matched) unmatched.push_back(saved.rule_name);
   }
@@ -254,7 +254,7 @@ void FollowManager::releaseEndedTrips(
   };
   for (size_t ri = 0; ri < rules_.size(); ++ri)
     if (ends_with_trip(rules_[ri]))
-      for (PersonId host : trips_ended) state_[ri].active_hosts.erase(host);
+      for (PersonId host : trips_ended) state_[ri].tried_hosts.erase(host);
   for (const auto& bond : live_bonds) {
     const auto ri = static_cast<size_t>(bond.rule);
     if (ends_with_trip(rules_[ri]) && hosts.at(bond.host).ended_trip)
@@ -314,7 +314,7 @@ void FollowManager::processRule(
                                               trips_ended, exchange_);
     std::vector<FollowPick> remote_picks;  // the follower is not on this rank
     follow_detail::enrolFollowHosts(world_, fc, seed_, span_standing, people,
-                                    trips_ended, st.active_hosts,
+                                    trips_ended, st.tried_hosts,
                                     st.follower_host, day, remote_picks,
                                     fc.log ? &new_follows : nullptr, exchange_);
     if (fc.usesNetwork())
@@ -336,7 +336,7 @@ void FollowManager::processRule(
     if (!known) return people.liveHost(host);
     return known->alive && (span_standing || known->on_trip);
   };
-  std::erase_if(st.active_hosts, [&](PersonId host) {
+  std::erase_if(st.tried_hosts, [&](PersonId host) {
     const auto here = world_.person_index.find(host);
     if (here == world_.person_index.end()) return true;
     const Person& person = world_.people[here->second];

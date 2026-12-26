@@ -88,15 +88,15 @@ class FollowManager {
 
  private:
   // One rule's binding state. follower_host maps a follower to the host it
-  // shadows; active_hosts is the hosts here whom a stochastic rule has already
-  // enrolled, so they do not re-roll each slot (a criteria rule keeps none).
-  // follow_day is the last day the criteria bindings were rebuilt; it starts at
-  // -1 so a fresh or just-restored run rebuilds on its first slot, and it is
-  // not saved in a checkpoint, which is what makes a criteria binding derive
-  // itself after a resume.
+  // shadows; tried_hosts is the hosts here whom a stochastic rule has already
+  // tried, whether or not anyone followed them, so they do not re-roll each
+  // slot (a criteria rule keeps none). follow_day is the last day the criteria
+  // bindings were rebuilt; it starts at -1 so a fresh or just-restored run
+  // rebuilds on its first slot, and it is not saved in a checkpoint, which is
+  // what makes a criteria binding derive itself after a resume.
   struct RuleState {
     std::unordered_map<PersonId, PersonId> follower_host;
-    std::unordered_set<PersonId> active_hosts;
+    std::unordered_set<PersonId> tried_hosts;
     int follow_day = -1;
   };
 

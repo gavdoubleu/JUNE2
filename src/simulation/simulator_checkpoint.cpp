@@ -458,8 +458,8 @@ void writeShardFollows(H5::H5File& f, const FollowRuleSnapshot& rule,
     f_follower.push_back(static_cast<int32_t>(follower));
     f_host.push_back(static_cast<int32_t>(host));
   }
-  const std::vector<int32_t> active(rule.tried_hosts.begin(),
-                                    rule.tried_hosts.end());
+  const std::vector<int32_t> tried_hosts(rule.tried_hosts.begin(),
+                                         rule.tried_hosts.end());
   const auto I32 = H5::PredType::NATIVE_INT32;
   if (H5Lexists(f.getId(), "/follow", H5P_DEFAULT) <= 0)
     f.createGroup("/follow");
@@ -467,7 +467,7 @@ void writeShardFollows(H5::H5File& f, const FollowRuleSnapshot& rule,
   f.createGroup(g);
   writeVec(f, g + "/follower_id", f_follower, I32, comp);
   writeVec(f, g + "/host_id", f_host, I32, comp);
-  writeVec(f, g + "/active_host_id", active, I32, comp);
+  writeVec(f, g + "/active_host_id", tried_hosts, I32, comp);
 }
 
 void writeShardCalendarEvents(H5::H5File& f,
