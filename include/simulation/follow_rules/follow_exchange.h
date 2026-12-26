@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -41,15 +42,17 @@ struct FollowEdge {
   bool operator==(const FollowEdge&) const = default;
 };
 
-// Where a host is this slot. Their venue is -1 if they are nowhere.
-struct HostLocation {
+// What the rank holding a host says about them this slot. Their venue is -1 if
+// they are nowhere.
+struct HostAnswer {
   PersonId host = -1;
+  bool alive = false;
+  bool on_trip = false;
+  bool ended_trip = false;  // the slot is the last of the host's trip
   VenueId venue = -1;
   SubsetIndex subset = -1;
   int16_t activity = -1;
-  uint8_t venue_type = kUnknownVenueTypeId;
-  bool ended_trip = false;  // the slot is the last of the host's trip
-  bool operator==(const HostLocation&) const = default;
+  bool operator==(const HostAnswer&) const = default;
 };
 
 // Everything the follow rules do about other ranks. Every call is collective
@@ -87,27 +90,20 @@ class FollowExchange {
       const std::vector<FollowPick>& local) = 0;
 
   // Invites to followers on other ranks in; the invites whose follower lives
-  // here out.
+  // here out. An invite to a person no rank holds throws.
   virtual std::vector<FollowPick> invites(
       const std::vector<FollowPick>& to_other_ranks) = 0;
+
+  // Hosts on other ranks in; one answer for each out, grouped by the rank that
+  // holds them. answer_for is called on that rank, once for each time a person
+  // is asked about. Asking about a person no rank holds throws.
+  virtual std::vector<HostAnswer> hosts(
+      const std::vector<PersonId>& on_other_ranks,
+      const std::function<HostAnswer(PersonId)>& answer_for) = 0;
 
   // The bonds on this rank that may be part of a chain in; every rank's out.
   virtual std::vector<FollowEdge> chainBonds(
       const std::vector<FollowEdge>& local) = 0;
-
-  // Is it true on any rank?
-  virtual bool anyRank(bool here) = 0;
-
-  // Temporary: hosts on request (phase 6 of the follow module) replaces both
-  // calls below.
-
-  // Picks of hosts on other ranks in; the picked hosts who live here out.
-  virtual std::vector<PersonId> remoteCriteriaHosts(
-      const std::vector<FollowPick>& of_other_ranks) = 0;
-
-  // Where this rank's hosts are in; where the other ranks' hosts are out.
-  virtual std::vector<HostLocation> activeHostLocations(
-      const std::vector<HostLocation>& local) = 0;
 };
 
 // One rank holds everyone: every rank's records are this rank's, and nobody is
@@ -127,13 +123,11 @@ class SerialFollowExchange : public FollowExchange {
       const std::vector<FollowPick>& local) override;
   std::vector<FollowPick> invites(
       const std::vector<FollowPick>& to_other_ranks) override;
+  std::vector<HostAnswer> hosts(
+      const std::vector<PersonId>& on_other_ranks,
+      const std::function<HostAnswer(PersonId)>& answer_for) override;
   std::vector<FollowEdge> chainBonds(
       const std::vector<FollowEdge>& local) override;
-  bool anyRank(bool here) override { return here; }
-  std::vector<PersonId> remoteCriteriaHosts(
-      const std::vector<FollowPick>& of_other_ranks) override;
-  std::vector<HostLocation> activeHostLocations(
-      const std::vector<HostLocation>& local) override;
 };
 
 // Serial when one rank holds the world, else the MPI exchange over the domain

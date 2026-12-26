@@ -51,20 +51,16 @@ std::vector<FollowPick> SerialFollowExchange::invites(
   return {};
 }
 
+std::vector<HostAnswer> SerialFollowExchange::hosts(
+    const std::vector<PersonId>& on_other_ranks,
+    const std::function<HostAnswer(PersonId)>&) {
+  if (!on_other_ranks.empty()) throwNotHere(on_other_ranks.front());
+  return {};
+}
+
 std::vector<FollowEdge> SerialFollowExchange::chainBonds(
     const std::vector<FollowEdge>& local) {
   return local;
-}
-
-std::vector<PersonId> SerialFollowExchange::remoteCriteriaHosts(
-    const std::vector<FollowPick>& of_other_ranks) {
-  if (!of_other_ranks.empty()) throwNotHere(of_other_ranks.front().host);
-  return {};
-}
-
-std::vector<HostLocation> SerialFollowExchange::activeHostLocations(
-    const std::vector<HostLocation>&) {
-  return {};
 }
 
 std::unique_ptr<FollowExchange> makeFollowExchange(DomainManager* domain_mgr) {

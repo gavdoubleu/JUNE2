@@ -15,13 +15,14 @@
 namespace june {
 
 class FollowExchange;
+struct FollowEdge;
+struct HostAnswer;
 class PolicyManager;
 class RuntimeGroupAllocator;
 class WorldState;
 
 namespace follow_detail {
-struct HostSlot;
-struct RuleSlot;
+class SlotHosts;
 }  // namespace follow_detail
 
 // A follower newly tied to a host. rule_id is the rule's index in the follows
@@ -87,49 +88,45 @@ class FollowManager {
 
  private:
   // One rule's binding state. follower_host maps a follower to the host it
-  // shadows; active_hosts is the set of hosts currently bound (for a stochastic
-  // trip this is the hosts already enrolled so they do not re-roll each slot;
-  // for a criteria binding it is who a rebuild last picked). follow_day is the
-  // last day the criteria bindings were rebuilt; it starts at -1 so a fresh or
-  // just-restored run rebuilds on its first slot, and it is not saved in a
-  // checkpoint, which is what makes a criteria binding derive itself after a
-  // resume.
+  // shadows; active_hosts is the hosts here whom a stochastic rule has already
+  // enrolled, so they do not re-roll each slot (a criteria rule keeps none).
+  // follow_day is the last day the criteria bindings were rebuilt; it starts at
+  // -1 so a fresh or just-restored run rebuilds on its first slot, and it is
+  // not saved in a checkpoint, which is what makes a criteria binding derive
+  // itself after a resume.
   struct RuleState {
     std::unordered_map<PersonId, PersonId> follower_host;
     std::unordered_set<PersonId> active_hosts;
     int follow_day = -1;
   };
 
-  // Form one rule's bindings for this slot and find where its hosts are.
-  // committed_followers accumulates across rules in config order: everyone an
-  // earlier rule has bound, so this rule yields to them (a follower belongs to
-  // the first rule that binds it; a host may follow too, see mirrorRule).
+  // Form one rule's bindings for this slot and append those with a Live Host to
+  // live_bonds. committed_followers accumulates across rules in config order:
+  // everyone an earlier rule has bound, so this rule yields to them (a follower
+  // belongs to the first rule that binds it; a host may follow too).
   void processRule(int day, uint8_t rule_id,
-                   const std::vector<PersonLocation>& locations,
                    const std::unordered_set<PersonId>& trips_ended,
-                   follow_detail::RuleSlot& slot,
+                   follow_detail::SlotHosts& hosts,
                    std::unordered_set<PersonId>& committed_followers,
+                   std::vector<FollowEdge>& live_bonds,
                    std::vector<NewFollow>& new_follows_out);
 
   // Drop the bonds and Tried Hosts of trips that ended this slot. Run once
   // followers are placed, so a trip's last slot is still spent together and the
   // host's next trip rolls afresh.
-  void releaseEndedTrips(const std::vector<follow_detail::RuleSlot>& slots);
+  void releaseEndedTrips(const std::unordered_set<PersonId>& trips_ended,
+                         const std::vector<FollowEdge>& live_bonds,
+                         const follow_detail::SlotHosts& hosts);
 
-  // Move one rule's followers onto the end of their chain. Only followers whose
-  // own host is in live_hosts, this rule's for the slot, are moved; host_loc
-  // may hold other rules' hosts too, since a chain can end at one. parent maps
-  // each follower in a chain to its host. cotravel collects (follower, host)
-  // pairs whose host is on a line, for the allocator to seat once every rule
-  // has run.
-  void mirrorRule(
-      const FollowConfig& fc, const RuleState& st, double current_time,
-      const std::unordered_set<PersonId>& live_hosts,
-      const std::unordered_map<PersonId, follow_detail::HostSlot>& host_loc,
-      const std::unordered_map<PersonId, PersonId>& parent,
-      std::vector<PersonLocation>& locations,
-      std::vector<std::pair<PersonId, PersonId>>& cotravel,
-      std::vector<FollowerPlacement>& placements) const;
+  // Move one follower to where root, the end of their chain, is, unless an
+  // exception or policy keeps them back. cotravel collects (follower, root)
+  // pairs whose root is on a line, for the allocator to seat once everyone is
+  // placed.
+  void placeFollower(const FollowConfig& fc, PersonId follower,
+                     const HostAnswer& root, double current_time,
+                     std::vector<PersonLocation>& locations,
+                     std::vector<std::pair<PersonId, PersonId>>& cotravel,
+                     std::vector<FollowerPlacement>& placements) const;
 
   WorldState& world_;
   const std::vector<FollowConfig>& rules_;

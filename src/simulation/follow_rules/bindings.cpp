@@ -142,9 +142,7 @@ bool policySuppressesMirror(PolicyManager* policy_manager,
                             uint8_t host_venue_type, VenueId host_venue,
                             double current_time) {
   if (!policy_manager) return false;
-  // known(), not fromVenue(): the host's type travelled with its venue, so no
-  // local lookup is needed and none would succeed for a cross-rank host. A host
-  // only enters host_loc with a venue, so the type is never absent here. The
+  // The caller has a host with a venue, so the type is never absent here. The
   // venue goes along too, so a venue a trigger has closed is closed to a
   // follower mirroring into it.
   return policy_manager->suppressesParticipation(
@@ -185,8 +183,9 @@ std::unordered_map<PersonId, PersonId> flattenFollowEdges(
 // on every rank. A rank sees the full record only of the people it owns, so
 // each rank fills in its own people and one bitwise-or reduction gives everyone
 // the whole table. Eligibility, being alive, being free to follow (not away on
-// a trip of one's own, for a hop rule) and being barred by an earlier rule are
-// all folded in, so what the table says is the same at any rank count.
+// a trip of one's own, for a hop rule), being barred by an earlier rule and
+// being live as a host are all folded in, so what the table says is the same at
+// any rank count.
 FollowPeople buildFollowPeople(
     WorldState& world, const FollowConfig& fc, bool free_followers_only,
     const std::unordered_set<PersonId>& follower_excl,
@@ -204,6 +203,9 @@ FollowPeople buildFollowPeople(
       b |= FollowPeople::kCanFollow;
     if (filtering::matchesCriteria(p, &world, fc.host))
       b |= FollowPeople::kCanHost;
+    if (fc.span == FollowConfig::Span::Standing ||
+        onTripThisSlot(p, trips_ended))
+      b |= FollowPeople::kLiveHost;
     out.bits[static_cast<size_t>(p.id)] = b;
   }
   exchange.mergePersonFlags(out.bits);
@@ -221,10 +223,9 @@ FollowPeople buildFollowPeople(
 // who is both a follower and host-eligible must not pick themselves. Answers
 // another rank asked for are shared, and a follower in several pool venues
 // takes the lowest across them. The cost grows with the number of people and
-// not with the square of a venue's size. For a
-// network pool the follower's rank lists its partners itself, and the table
-// says which of them may host, wherever they live. A host on another rank is
-// collected into remote_hosts for the caller to route to its owning rank.
+// not with the square of a venue's size. For a network pool the follower's rank
+// lists its partners itself, and the table says which of them may host,
+// wherever they live.
 // A host with more followers than max_followers keeps the lowest hashes; the
 // rest stay unbound under this rule. The cap looks at every follower of a host,
 // so the picks are shared before it is applied.
@@ -232,12 +233,9 @@ void rebuildCriteriaBindings(
     WorldState& world, const FollowConfig& fc, uint64_t seed,
     const FollowPeople& people,
     std::unordered_map<PersonId, PersonId>& follower_host,
-    std::unordered_set<PersonId>& active_hosts,
-    std::vector<FollowPick>& remote_hosts,
     std::unordered_map<PersonId, PersonId>* new_follows,
     FollowExchange& exchange) {
   follower_host.clear();
-  active_hosts.clear();
   const bool net = fc.usesNetwork();
 
   std::unordered_map<VenueId, PoolVenueHosts> venue_hosts;
@@ -328,12 +326,6 @@ void rebuildCriteriaBindings(
   for (const auto& [f, host] : picks) {
     follower_host[f] = host;
     if (new_follows) (*new_follows)[f] = host;
-    // Activate the host so its location is available for mirroring. A local
-    // host is added here; a remote one is routed to its owning rank.
-    if (world.person_index.count(host))
-      active_hosts.insert(host);
-    else
-      remote_hosts.push_back({f, host});
   }
 }
 

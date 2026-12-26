@@ -27,19 +27,19 @@ TEST_CASE("follow exchange on one rank: every rank's records are its own") {
   CHECK(exchange->cappedPicks(picks) == picks);
   const std::vector<FollowEdge> bonds = {{0, 6, 1}, {2, 1, 3}};
   CHECK(exchange->chainBonds(bonds) == bonds);
-  CHECK(exchange->anyRank(true));
-  CHECK_FALSE(exchange->anyRank(false));
 }
 
 TEST_CASE("follow exchange on one rank: nobody is on another rank") {
   const std::unique_ptr<FollowExchange> exchange = makeFollowExchange(nullptr);
 
   CHECK(exchange->invites({}).empty());
-  CHECK(exchange->remoteCriteriaHosts({}).empty());
-  CHECK(exchange->activeHostLocations({{1, 4, 0, 2, 3, false}}).empty());
+  const auto answer_for = [](PersonId host) {
+    return HostAnswer{.host = host, .alive = true};
+  };
+  CHECK(exchange->hosts({}, answer_for).empty());
 
   CHECK_THROWS_WITH_AS(exchange->invites({{6, 1}}), doctest::Contains("6"),
                        std::runtime_error);
-  CHECK_THROWS_WITH_AS(exchange->remoteCriteriaHosts({{6, 1}}),
-                       doctest::Contains("1"), std::runtime_error);
+  CHECK_THROWS_WITH_AS(exchange->hosts({8, 6}, answer_for),
+                       doctest::Contains("8"), std::runtime_error);
 }

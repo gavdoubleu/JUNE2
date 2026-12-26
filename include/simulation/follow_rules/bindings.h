@@ -27,25 +27,6 @@ std::vector<VenueId> poolVenues(const WorldState& world, const FollowConfig& fc,
                                 uint64_t seed, const Person& person,
                                 int key_day);
 
-// Where a host is this slot: its resolved venue and subset, and the activity
-// that put it there. The venue type travels with the venue because a follower's
-// rank may not hold the host's venue in its own halo and so cannot type it.
-struct HostSlot {
-  VenueId venue = -1;
-  SubsetIndex subset = -1;
-  int16_t activity = -1;
-  uint8_t venue_type = kUnknownVenueTypeId;
-};
-
-// One rule's view of this slot: which hosts are placed somewhere, and where,
-// read before any follower moves. trip_ended holds the hosts in active_now for
-// whom this is the last slot of a trip.
-struct RuleSlot {
-  std::unordered_map<PersonId, HostSlot> host_loc;
-  std::unordered_set<PersonId> active_now;
-  std::unordered_set<PersonId> trip_ended;
-};
-
 // Did this person spend the slot on a trip? The hop of someone in their trip's
 // last slot is already cleared, so isActive() alone would miss them.
 // trips_ended is this rank's people whose trip ended this slot.
@@ -74,9 +55,11 @@ inline PersonId followRoot(const std::unordered_map<PersonId, PersonId>& parent,
 struct FollowPeople {
   static constexpr uint8_t kCanFollow = 1;
   static constexpr uint8_t kCanHost = 2;
+  static constexpr uint8_t kLiveHost = 4;
   std::vector<uint8_t> bits;  // indexed by PersonId
   bool canFollow(PersonId p) const { return has(p, kCanFollow); }
   bool canHost(PersonId p) const { return has(p, kCanHost); }
+  bool liveHost(PersonId p) const { return has(p, kLiveHost); }
 
  private:
   bool has(PersonId p, uint8_t bit) const {
@@ -89,7 +72,8 @@ struct FollowPeople {
 // A person may follow if alive, eligible, barred by no
 // earlier rule (follower_excl) and, when free_followers_only, not away on a
 // trip of their own. A person may host if alive, host-eligible; a host may
-// itself follow.
+// itself follow. Followers are placed with a host only while the host is live:
+// alive and, for a hop span, on a trip.
 FollowPeople buildFollowPeople(
     WorldState& world, const FollowConfig& fc, bool free_followers_only,
     const std::unordered_set<PersonId>& follower_excl,
@@ -101,14 +85,11 @@ bool hostRollsFollow(const FollowConfig& fc, uint64_t seed, PersonId host,
                      int key_day);
 
 // Rebuild the criteria bindings from scratch: every eligible person follows the
-// lowest-id eligible host in its pool, as the table says. A pick of a host on
-// another rank is added to remote_hosts.
+// lowest-id eligible host in its pool, as the table says.
 void rebuildCriteriaBindings(
     WorldState& world, const FollowConfig& fc, uint64_t seed,
     const FollowPeople& people,
     std::unordered_map<PersonId, PersonId>& follower_host,
-    std::unordered_set<PersonId>& active_hosts,
-    std::vector<FollowPick>& remote_hosts,
     std::unordered_map<PersonId, PersonId>* new_follows,
     FollowExchange& exchange);
 
@@ -132,10 +113,9 @@ bool mirrorSuppressed(const FollowConfig& fc, int16_t host_activity,
 // The gate keys on host_venue_type, the type the mirror is about to move the
 // follower to, not the type of their own scheduled venue; a gated policy asked
 // about the latter would miss. The activity stays the follower's, since the
-// mirror leaves it alone. The type comes with the host's location,
-// since a cross-rank host's venue is outside this rank's halo and cannot be
-// typed locally. An unresolvable type throws. The host's venue goes along with
-// its type, so a venue a trigger has closed is closed to a mirroring follower.
+// mirror leaves it alone. An unresolvable type throws. The host's venue goes
+// along with its type, so a venue a trigger has closed is closed to a mirroring
+// follower.
 bool policySuppressesMirror(PolicyManager* policy_manager,
                             const Person& follower,
                             int16_t follower_activity_index,

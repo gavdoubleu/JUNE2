@@ -6,10 +6,15 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "parallel/domain_manager.h"
 #include "parallel/mpi_utils.h"
+#include "parallel/routed_send.h"
+#include "parallel/wire_record.h"
 
 namespace june {
 
@@ -39,6 +44,25 @@ std::vector<Record> gatherRecords(const std::vector<Record>& local,
 std::vector<FollowPick> gatherPicks(const std::vector<FollowPick>& local) {
   return gatherRecords(local, &FollowPick::follower, &FollowPick::host);
 }
+
+constexpr auto kPickWire =
+    wire_record::makeWireRecord(&FollowPick::follower, &FollowPick::host);
+
+// A question about a host, and the rank that wants the answer.
+struct HostRequest {
+  PersonId host = -1;
+  int asking_rank = -1;
+};
+
+constexpr auto kHostRequestWire =
+    wire_record::makeWireRecord(&HostRequest::host, &HostRequest::asking_rank);
+
+// Every field of the answer; test_mpi_follow_exchange checks that none is
+// missing.
+constexpr auto kHostAnswerWire = wire_record::makeWireRecord(
+    &HostAnswer::host, &HostAnswer::alive, &HostAnswer::on_trip,
+    &HostAnswer::ended_trip, &HostAnswer::venue, &HostAnswer::subset,
+    &HostAnswer::activity);
 
 class MpiFollowExchange : public FollowExchange {
  public:
@@ -99,11 +123,34 @@ class MpiFollowExchange : public FollowExchange {
 
   std::vector<FollowPick> invites(
       const std::vector<FollowPick>& to_other_ranks) override {
-    std::vector<FollowPick> picks = gatherPicks(to_other_ranks);
-    std::erase_if(picks, [&](const FollowPick& pick) {
-      return !livesHere(pick.follower);
-    });
-    return picks;
+    return sendToRanks(
+        to_other_ranks, kPickWire, "follow invite",
+        [this](const FollowPick& pick) { return rankHolding(pick.follower); });
+  }
+
+  std::vector<HostAnswer> hosts(
+      const std::vector<PersonId>& on_other_ranks,
+      const std::function<HostAnswer(PersonId)>& answer_for) override {
+    std::vector<HostRequest> asked;
+    asked.reserve(on_other_ranks.size());
+    for (PersonId host : on_other_ranks)
+      asked.push_back({host, domain_mgr_.getRank()});
+    const std::vector<HostRequest> to_answer =
+        sendToRanks(asked, kHostRequestWire, "follow host request",
+                    [this](const HostRequest& request) {
+                      return rankHolding(request.host);
+                    });
+
+    std::vector<HostAnswer> answers;
+    answers.reserve(to_answer.size());
+    for (const HostRequest& request : to_answer)
+      answers.push_back(answer_for(request.host));
+    // Answers go back in the order of the requests, which is what names the
+    // rank for each.
+    size_t next = 0;
+    return sendToRanks(
+        answers, kHostAnswerWire, "follow host answer",
+        [&](const HostAnswer&) { return to_answer[next++].asking_rank; });
   }
 
   std::vector<FollowEdge> chainBonds(
@@ -112,35 +159,32 @@ class MpiFollowExchange : public FollowExchange {
                          &FollowEdge::host);
   }
 
-  bool anyRank(bool here) override {
-    int any = here ? 1 : 0;
-    MPI_Allreduce(MPI_IN_PLACE, &any, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
-    return any != 0;
-  }
-
-  std::vector<PersonId> remoteCriteriaHosts(
-      const std::vector<FollowPick>& of_other_ranks) override {
-    std::vector<PersonId> hosts;
-    for (const FollowPick& pick : gatherPicks(of_other_ranks))
-      if (livesHere(pick.host)) hosts.push_back(pick.host);
-    return hosts;
-  }
-
-  std::vector<HostLocation> activeHostLocations(
-      const std::vector<HostLocation>& local) override {
-    std::vector<HostLocation> locations =
-        gatherRecords(local, &HostLocation::host, &HostLocation::venue,
-                      &HostLocation::subset, &HostLocation::activity,
-                      &HostLocation::venue_type, &HostLocation::ended_trip);
-    std::erase_if(locations, [&](const HostLocation& location) {
-      return livesHere(location.host);
-    });
-    return locations;
-  }
-
  private:
-  bool livesHere(PersonId person) const {
-    return domain_mgr_.getPersonRank(person) == domain_mgr_.getRank();
+  // Sends each record to the rank route names; gives back those for this rank.
+  template <typename Record, typename Wire, typename Route>
+  std::vector<Record> sendToRanks(const std::vector<Record>& records,
+                                  const Wire& wire, const char* kind,
+                                  Route route) const {
+    std::vector<Record> for_this_rank;
+    mpi_utils::exchangeRoutedRecords(
+        records, for_this_rank, domain_mgr_.getRank(),
+        domain_mgr_.getNumRanks(), wire.size(), kind,
+        [&](char* ptr, const Record& record) { return wire.pack(ptr, record); },
+        [&](const char* ptr, Record& record) {
+          return wire.unpack(ptr, record);
+        },
+        route);
+    return for_this_rank;
+  }
+
+  // Throws if no rank holds the person. Only the ranks asking throw, so the
+  // caller must let it end the run.
+  int rankHolding(PersonId person) const {
+    const int holder = domain_mgr_.getPersonRank(person);
+    if (holder < 0 || holder >= domain_mgr_.getNumRanks())
+      throw std::runtime_error("follow: no rank holds person " +
+                               std::to_string(person));
+    return holder;
   }
 
   const DomainManager& domain_mgr_;

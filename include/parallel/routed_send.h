@@ -45,6 +45,7 @@ inline void checkByteOverflow(const std::vector<int>& counts, int wire_size,
 // Sends each record to the rank route_fn names for it, and gives back the
 // records meant for this rank: its own first, then those of the other ranks in
 // rank order, each rank's in the order it held them. Collective.
+// route_fn is called once for each record, in order.
 //
 // pack_fn / unpack_fn own the byte format of a record, wire_size bytes long;
 // kind names the records in error messages. Received records are not checked

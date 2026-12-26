@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 #include "follow/split_ranks.h"
@@ -128,15 +129,6 @@ TEST_CASE("follow exchange: person flags are merged over tables of any size") {
   CHECK(none.empty());
 }
 
-TEST_CASE("follow exchange: a yes on one rank is a yes on all") {
-  SplitRanks ranks(kPeople);
-  const std::unique_ptr<FollowExchange> exchange = ranks.exchange();
-  for (int yes_rank = 0; yes_rank < worldSize(); ++yes_rank)
-    CHECK(exchange->anyRank(worldRank() == yes_rank));
-  CHECK(exchange->anyRank(true));
-  CHECK_FALSE(exchange->anyRank(false));
-}
-
 TEST_CASE("follow exchange: an invite reaches only its follower's rank") {
   SplitRanks ranks(kPeople);
   const std::unique_ptr<FollowExchange> exchange = ranks.exchange();
@@ -153,45 +145,83 @@ TEST_CASE("follow exchange: an invite reaches only its follower's rank") {
   CHECK(exchange->invites({}).empty());
 }
 
-TEST_CASE("follow exchange: a picked host is named only on their own rank") {
+// Every rank holds a bad invite, so all of them throw and none is left waiting.
+TEST_CASE("follow exchange: an invite to a person no rank holds throws") {
   SplitRanks ranks(kPeople);
   const std::unique_ptr<FollowExchange> exchange = ranks.exchange();
-  const auto pick_host = [](int sender, PersonId host) {
-    return FollowPick{1000 * (sender + 1) + host, host};
-  };
-
-  std::vector<PersonId> expected;
-  for (int sender = 0; sender < worldSize(); ++sender)
-    for (const FollowPick& pick : picksOfOthers(sender, pick_host))
-      if (isMine(pick.host)) expected.push_back(pick.host);
-
-  CHECK(exchange->remoteCriteriaHosts(picksOfOthers(worldRank(), pick_host)) ==
-        expected);
-  CHECK(exchange->remoteCriteriaHosts({}).empty());
+  const PersonId elsewhere = (worldRank() + 1) % worldSize();
+  CHECK_THROWS_WITH_AS(exchange->invites({{elsewhere, 1}, {kPeople, 1}}),
+                       doctest::Contains("person 16"), std::runtime_error);
 }
 
-TEST_CASE("follow exchange: host locations reach every other rank") {
+TEST_CASE("follow exchange: hosts are answered by the rank that holds them") {
   SplitRanks ranks(kPeople);
   const std::unique_ptr<FollowExchange> exchange = ranks.exchange();
-  // Some hosts have no venue, and some are on their trip's last slot.
-  const auto location_of = [](PersonId host) {
-    if (host % 5 == 0) return HostLocation{.host = host, .ended_trip = true};
-    return HostLocation{host,
-                        100000 + host,
-                        host + 1,
-                        static_cast<int16_t>(300 + host),
-                        static_cast<uint8_t>(200 + host),
-                        host % 3 == 0};
+  // Each flag is set for a different set of hosts, and some have no venue.
+  const auto answer_of = [](PersonId host) {
+    HostAnswer answer{.host = host,
+                      .alive = host % 2 == 0,
+                      .on_trip = host % 3 == 0,
+                      .ended_trip = host % 5 == 0};
+    if (host % 7 != 0) {
+      answer.venue = 100000 + host;
+      answer.subset = 200000 + host;
+      answer.activity = static_cast<int16_t>(300 + host);
+    }
+    return answer;
+  };
+  std::vector<PersonId> answered;
+  const auto answer_for = [&](PersonId host) {
+    answered.push_back(host);
+    return answer_of(host);
   };
 
-  std::vector<HostLocation> local, expected;
-  for (int rank = 0; rank < worldSize(); ++rank)
-    for (PersonId host = 0; host < kPeople; ++host)
-      if (rankOf(host) == rank)
-        (rank == worldRank() ? local : expected).push_back(location_of(host));
+  // Highest id first, so the order asked in is not the order of the ids.
+  const auto asked_by = [](int asker) {
+    std::vector<PersonId> asked;
+    for (PersonId host = kPeople - 1; host >= 0; --host)
+      if (rankOf(host) != asker) asked.push_back(host);
+    return asked;
+  };
+  // Only the ranks from first_asker on ask.
+  const auto check_answers = [&](int first_asker) {
+    std::vector<PersonId> asked, expected_answered;
+    std::vector<HostAnswer> expected;
+    if (worldRank() >= first_asker) asked = asked_by(worldRank());
+    for (int holder = 0; holder < worldSize(); ++holder)
+      for (PersonId host : asked)
+        if (rankOf(host) == holder) expected.push_back(answer_of(host));
+    for (int asker = first_asker; asker < worldSize(); ++asker)
+      for (PersonId host : asked_by(asker))
+        if (isMine(host)) expected_answered.push_back(host);
 
-  CHECK(exchange->activeHostLocations(local) == expected);
-  CHECK(exchange->activeHostLocations({}).empty());
+    answered.clear();
+    CHECK(exchange->hosts(asked, answer_for) == expected);
+    CHECK(answered == expected_answered);
+  };
+  check_answers(0);
+  check_answers(1);            // rank 0 asks nothing but still answers
+  check_answers(worldSize());  // nobody asks
+
+  // Each rank asks about one person only, the same one twice.
+  const PersonId next_door = (worldRank() + 1) % worldSize();
+  CHECK(exchange->hosts({next_door, next_door}, answer_for) ==
+        std::vector<HostAnswer>(2, answer_of(next_door)));
+}
+
+// As for invites, every rank asks badly so that all of them throw.
+TEST_CASE("follow exchange: asking about a person no rank holds throws") {
+  SplitRanks ranks(kPeople);
+  const std::unique_ptr<FollowExchange> exchange = ranks.exchange();
+  const PersonId elsewhere = (worldRank() + 1) % worldSize();
+  bool answered = false;
+  const auto answer_for = [&](PersonId host) {
+    answered = true;
+    return HostAnswer{.host = host};
+  };
+  CHECK_THROWS_WITH_AS(exchange->hosts({elsewhere, kPeople}, answer_for),
+                       doctest::Contains("person 16"), std::runtime_error);
+  CHECK_FALSE(answered);
 }
 
 #else
